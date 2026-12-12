@@ -1,0 +1,47 @@
+{
+  "scene_id": 357,
+  "match_type": 0,
+  "position": [
+    260,
+    4,
+    -791
+  ],
+  "direction": 0.2,
+  "rotation": [
+    0,
+    0,
+    0,
+    1
+  ],
+  "weather": "sunny",
+  "start_game_hour": 12,
+  "season_id": 0,
+  "run_side": 0,
+  "collision_id": 0,
+  "enable_master": 1,
+  "enable_team": 0,
+  "party_config": {
+    "end_settle_type": null,
+    "teammate_info_solution": "color",
+    "block_fight_data_name": null,
+    "block_drop_only": null,
+    "aoi": null,
+    "spectate_skill_icon_solution": 0,
+    "spectate_info_solution": 1,
+    "revive_position_control": null,
+    "spectate_begin_time": 0,
+    "client_module": "lobby_scene",
+    "show_hit_num": null,
+    "skill_plan_mode": 1,
+    "grade_report": null,
+    "revive_shield_door_open_time": null,
+    "if_safe": 0,
+    "block_fight_data_by_garage": 1,
+    "team_color_solution": 1,
+    "enable_kill_self": null,
+    "revive_shield_door_id": null,
+    "tank_camera_arm_type": "info_camera_config",
+    "is_die_join_observe": 1,
+    "game_end_break_skill": null
+  }
+}

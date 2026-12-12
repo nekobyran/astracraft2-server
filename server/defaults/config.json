@@ -1,0 +1,21 @@
+{
+  "bind_ip": "127.0.0.1",
+  "auth_port": 31000,
+  "login_port": 31001,
+  "game_port": 31002,
+  "lobby_port": 31004,
+  "advertised_ip": "127.0.0.1",
+  "db_path": "../data/players.sqlite",
+  "world_path": "lobby.json",
+  "catalog_path": "inventory.json",
+  "starter_blueprint_path": "starter.json",
+  "trial_catalog_path": "trial-stage-catalog-20261030.json",
+  "combat_catalog_path": "combat-runtime-catalog-20261031.json",
+  "scene_triangles_path": "maps/index.json",
+  "arena_bot_count": 0,
+  "arena_bot_preferred_distance": 160.0,
+  "arena_bot_distance_tolerance": 40.0,
+  "log_game_messages": false,
+  "login_group_id": 1,
+  "game_index": 1
+}

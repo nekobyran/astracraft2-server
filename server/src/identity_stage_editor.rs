@@ -1,0 +1,287 @@
+//! Trial-stage editor records and initial tasks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{GameSession, IdentityCore, IdentityError, Phase, encoded_response};
+use crate::arena::attachment::block_geometry;
+use crate::trial_messages::{self, BlueprintData, TankUpdateSource};
+use crate::wire::ClearFrame;
+
+type Point = [i32; 3];
+
+/// The stage inventory, core and attachment cells are recovered rows. These
+/// checks do not change ordinary garage validation.
+pub(super) fn valid_first_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::FIRST_STAGE_ID)
+}
+
+pub(super) fn valid_melee_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::MELEE_STAGE_ID)
+}
+
+pub(super) fn valid_emp_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::EMP_STAGE_ID)
+}
+
+pub(super) fn valid_shield_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::SHIELD_STAGE_ID)
+}
+
+
+pub(super) fn valid_delete_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::DELETE_STAGE_ID)
+}
+
+pub(super) fn valid_builder_stage_plan(plan: &BlueprintData) -> bool {
+    valid_stage_plan(plan, crate::trial::BUILDER_STAGE_ID)
+}
+
+fn valid_stage_plan(plan: &BlueprintData, stage: u32) -> bool {
+    if plan.id != crate::trial::STAGE_SLOT_BLUEPRINT_ID {
+        return false;
+    }
+    let Some(entry) = crate::stages::trial_stage_entry(stage) else {
+        return false;
+    };
+    // 1011 grants no extra bag. Its available blocks are the recovered
+    // starter itself, including parts returned by the editor.
+    let items = if matches!(stage, crate::trial::DELETE_STAGE_ID | crate::trial::EMP_STAGE_ID) {
+        let Some(available) = crate::trial::starter_inventory(stage) else {
+            return false;
+        };
+        available
+    } else if stage == crate::trial::BUILDER_STAGE_ID {
+        let Some(starter) = entry.init_tank.and_then(crate::world::recovered_tank_blueprint) else {
+            return false;
+        };
+        let Some(grants) = entry.items.as_ref() else { return false };
+        let mut available = BTreeMap::<u32, u16>::new();
+        for block in starter.plan.iter().filter(|block| block.block_type != 1001) {
+            *available.entry(block.block_type).or_default() += 1;
+        }
+        for &(kind, amount) in grants {
+            *available.entry(kind).or_default() += amount;
+        }
+        available.into_iter().collect::<Vec<_>>()
+    } else {
+        let Some(items) = entry.items.clone() else { return false };
+        items
+    };
+    let mut counts = vec![0_u16; items.len()];
+    let mut root = None;
+    let mut occupied = BTreeMap::<Point, usize>::new();
+    let mut points = Vec::<Vec<(Point, Point)>>::new();
+    for (index, block) in plan.plan.iter().enumerate() {
+        if block.block_type == 1001 {
+            if root.replace(index).is_some() {
+                return false;
+            }
+        } else if let Some(slot) = items.iter()
+            .position(|(kind, _)| *kind == block.block_type)
+        {
+            counts[slot] += 1;
+            if counts[slot] > items[slot].1 {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        let Ok(grid) = <[i16; 3]>::try_from(block.position.as_slice()) else {
+            return false;
+        };
+        let Ok(geometry) = block_geometry(block.block_type, grid, block.rotation) else {
+            return false;
+        };
+        for cell in geometry.cells {
+            if occupied.insert(cell, index).is_some() {
+                return false;
+            }
+        }
+        points.push(geometry.points);
+    }
+    let Some(root) = root else {
+        return false;
+    };
+    let mut reached = BTreeSet::from([root]);
+    let mut pending = vec![root];
+    while let Some(index) = pending.pop() {
+        for &(outside, inside) in &points[index] {
+            let Some(&other) = occupied.get(&outside) else {
+                continue;
+            };
+            if other != index && points[other].contains(&(inside, outside)) && reached.insert(other)
+            {
+                pending.push(other);
+            }
+        }
+    }
+    reached.len() == plan.plan.len()
+}
+
+impl IdentityCore {
+    /// Sync the 1150 shield after editor refits and scene reloads. A live room
+    /// retains its authoritative pool instead of reporting every shield full.
+    pub(super) fn stage_1150_shield_sync_frames(
+        &mut self,
+        game: &GameSession,
+    ) -> Result<Vec<Vec<u8>>, IdentityError> {
+        let Some(room_id) = game.arena else {
+            let trial = game.trial.as_ref().ok_or(IdentityError::WrongPhase)?;
+            return Ok(crate::arena::combat::shield_spawn_frames(
+                game.player.get() as u64,
+                &trial.plan(),
+            ));
+        };
+        let member = self.rooms.get_mut(room_id)
+            .and_then(|room| room.members.get_mut(&game.ticket))
+            .ok_or(IdentityError::WrongPhase)?;
+        let blocks: Vec<(u32, u32)> = member.health.iter()
+            .filter_map(|(hash, block)| {
+                crate::combat_shield::ordinary_shield_capacity(block.block_type)
+                    .map(|_| (*hash, block.block_type))
+            })
+            .collect();
+        member.shields.sync_blocks(blocks.iter().copied());
+        let guid = member.player.id.get() as u64;
+        Ok(blocks.into_iter().filter_map(|(hash, _)| {
+            let sync = member.shields.get(hash)?.sync();
+            Some(crate::arena_messages::combat_sync_shield(
+                guid, hash, sync.enabled, sync.status?,
+            ))
+        }).collect())
+    }
+
+    /// The original camera sends this empty report after its alignment check.
+    pub(super) fn game_stage_rotate(
+        &mut self,
+        game: &mut GameSession,
+        payload: &[u8],
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        let Some(trial) = game.trial.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if trial.stage() != crate::trial::FIRST_STAGE_ID {
+            return Ok(Vec::new());
+        }
+        if game.phase != Phase::GameConnected || game.scene_id != trial.scene_id() {
+            return Err(IdentityError::WrongPhase);
+        }
+        if !payload.is_empty() {
+            return Err(IdentityError::Protocol);
+        }
+        if let Some(room_id) = game.arena
+            && !self
+                .rooms
+                .get(room_id)
+                .and_then(|room| room.members.get(&game.ticket))
+                .is_some_and(|member| {
+                    member.entered
+                        && !member.dismantled
+                        && member.participation == crate::arena::Participation::Combat
+                })
+        {
+            return Ok(Vec::new());
+        }
+        let will_spawn = trial.first_stage_task_is(50) && trial.first_stage_npc().is_none();
+        let spawned = if will_spawn {
+            Some(self.spawn_first_stage_npc(game)?)
+        } else {
+            None
+        };
+        let trial = game.trial.as_mut().ok_or(IdentityError::Protocol)?;
+        if let Some((guid, _)) = spawned.as_ref() {
+            trial.set_first_stage_npc(*guid);
+        }
+        let mut output: Vec<_> = trial
+            .advance_first_stage_rotation()
+            .into_iter()
+            .map(encoded_response)
+            .collect();
+        if let Some((_, frames)) = spawned {
+            output.extend(frames.into_iter().map(encoded_response));
+        }
+        Ok(output)
+    }
+
+    /// Game4636 is sent by the native editor before the stage countdown.
+    pub(super) fn game_stage_record_tank(
+        &mut self,
+        game: &mut GameSession,
+        payload: &[u8],
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        let Some(trial) = game.trial.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let stage = trial.stage();
+        if !matches!(stage, crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID) {
+            return Ok(Vec::new());
+        }
+        if game.phase != Phase::GameConnected || game.scene_id != trial.scene_id() {
+            return Err(IdentityError::WrongPhase);
+        }
+        let plan = crate::blueprint_codec::decode_stage_record(payload)
+            .map_err(|_| IdentityError::Protocol)?;
+        let valid = match stage {
+            crate::trial::FIRST_STAGE_ID => valid_first_stage_plan(&plan),
+            crate::trial::DELETE_STAGE_ID => valid_delete_stage_plan(&plan),
+            crate::trial::SHIELD_STAGE_ID => valid_shield_stage_plan(&plan),
+            crate::trial::BUILDER_STAGE_ID => valid_builder_stage_plan(&plan),
+            _ => false,
+        };
+        if !valid {
+            return Err(IdentityError::Protocol);
+        }
+        let (changed, completed) = match stage {
+            crate::trial::FIRST_STAGE_ID => trial.record_first_stage_plan(plan),
+            crate::trial::DELETE_STAGE_ID => trial.record_delete_stage_plan(plan),
+            crate::trial::BUILDER_STAGE_ID => trial.record_builder_stage_plan(plan),
+            crate::trial::SHIELD_STAGE_ID => {
+                let changed = trial_messages::StaticBlueprintData::from_blueprint(&trial.plan())
+                    != trial_messages::StaticBlueprintData::from_blueprint(&plan);
+                if changed {
+                    trial.apply_plan(plan);
+                }
+                (changed, false)
+            }
+            _ => unreachable!("stage checked above"),
+        };
+        let mut output = Vec::new();
+        if changed {
+            let plan = trial.plan();
+            if let Some(room_id) = game.arena {
+                let (frames, recipients) =
+                    self.refit_member_plan(room_id, game.ticket, plan, TankUpdateSource::Editor1)?;
+                for ticket in recipients {
+                    self.deliver(ticket, frames.clone())?;
+                }
+                output.extend(frames.into_iter().map(encoded_response));
+            } else {
+                let body = crate::arena_messages::update_tank_plan(
+                    game.player.get() as u64,
+                    &plan,
+                    crate::arena_messages::plan_mass(&self.config.combat, &plan),
+                    TankUpdateSource::Editor1,
+                    &self.config.combat,
+                    crate::blueprints::garage_mode(plan.id),
+                )
+                .map_err(|_| IdentityError::Protocol)?;
+                output.push(encoded_response(body));
+            }
+            if stage == crate::trial::SHIELD_STAGE_ID {
+                output.extend(self.stage_1150_shield_sync_frames(game)?
+                    .into_iter().map(encoded_response));
+            }
+        }
+        if completed {
+            let (task, next) = match stage {
+                crate::trial::DELETE_STAGE_ID => (61, 62),
+                crate::trial::BUILDER_STAGE_ID => (1280, 1200),
+                _ => (10, 20),
+            };
+            output.push(encoded_response(trial_messages::encode_task_update(task, 0, 1)));
+            output.push(encoded_response(trial_messages::encode_task_finish(task)));
+            output.push(encoded_response(trial_messages::encode_task_add(next)));
+        }
+        Ok(output)
+    }
+}

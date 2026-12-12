@@ -1,0 +1,51 @@
+{
+  "catalog": {
+    "blocks": [
+      1001,
+      2010,
+      3020,
+      3100,
+      4020,
+      4040,
+      4050,
+      4100
+    ],
+    "themeFamilies": [],
+    "defaults": {
+      "DEFAULT_UNIQUE_ITEMS": [],
+      "paintingDefaultSkin": 11001
+    }
+  },
+  "categories": [
+    {
+      "category": 7,
+      "ids": [
+        9001
+      ]
+    },
+    {
+      "category": 8,
+      "ids": [
+        9002
+      ]
+    },
+    {
+      "category": 10,
+      "ids": [
+        11001
+      ]
+    },
+    {
+      "category": 22,
+      "ids": [
+        9003
+      ]
+    },
+    {
+      "category": 29,
+      "ids": [
+        9004
+      ]
+    }
+  ]
+}

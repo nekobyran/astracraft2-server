@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "scenes": {
+    "practice": {
+      "file": "practice.sctb",
+      "bytes": 256,
+      "vertices": 8,
+      "triangles": 10,
+      "bounds": {
+        "min": [
+          -4500,
+          55,
+          -4500
+        ],
+        "max": [
+          4500,
+          255,
+          4500
+        ]
+      }
+    }
+  },
+  "groups": {
+    "101": "practice",
+    "203": "practice",
+    "224": "practice",
+    "236": "practice"
+  }
+}

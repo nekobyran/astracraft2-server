@@ -1,0 +1,125 @@
+{
+  "baseBlockData": {
+    "1001": {
+      "type_id": 1001,
+      "weight": 0,
+      "mass": 1,
+      "max_hp": 350
+    },
+    "2010": {
+      "type_id": 2010,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220
+    },
+    "3020": {
+      "type_id": 3020,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "wheel_id": 3020,
+      "wheel_pos": {
+        "0": [
+          [
+            0,
+            -3,
+            0
+          ]
+        ]
+      }
+    },
+    "3100": {
+      "type_id": 3100,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "wheel_id": 3100,
+      "wheel_pos": {
+        "0": [
+          [
+            0,
+            -3,
+            0
+          ]
+        ]
+      }
+    },
+    "4020": {
+      "type_id": 4020,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "weapon_id": 4020,
+      "ai_weapon_id": 4020
+    },
+    "4040": {
+      "type_id": 4040,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "weapon_id": 4040,
+      "ai_weapon_id": 4040
+    },
+    "4050": {
+      "type_id": 4050,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "weapon_id": 4050,
+      "ai_weapon_id": 4050
+    },
+    "4100": {
+      "type_id": 4100,
+      "weight": 2,
+      "mass": 1,
+      "max_hp": 220,
+      "weapon_id": 4100,
+      "ai_weapon_id": 4100
+    }
+  },
+  "garageBlockOverrides": {},
+  "skills": {
+    "4020": {
+      "type_id": 4020,
+      "component": "skill_autogun",
+      "skill_type": "skill_autogun",
+      "weapon_component": "weapon_autogun",
+      "cd": 0.3,
+      "max_distance": 800,
+      "skill_icon": 4020,
+      "rocker_type": 1
+    },
+    "4040": {
+      "type_id": 4040,
+      "component": "skill_shoot",
+      "skill_type": "skill_shoot",
+      "weapon_component": "weapon_gatlin",
+      "cd": 2,
+      "max_distance": 800,
+      "skill_icon": 4040,
+      "rocker_type": 1
+    },
+    "4050": {
+      "type_id": 4050,
+      "component": "skill_snipe",
+      "skill_type": "skill_snipe",
+      "weapon_component": "weapon_snipher",
+      "cd": 3,
+      "max_distance": 800,
+      "skill_icon": 4050,
+      "rocker_type": 1
+    },
+    "4100": {
+      "type_id": 4100,
+      "component": "skill_shoot",
+      "skill_type": "skill_shoot",
+      "weapon_component": "weapon_bomb_projector",
+      "cd": 3,
+      "max_distance": 800,
+      "skill_icon": 4100,
+      "rocker_type": 1
+    }
+  },
+  "staticConfigs": {},
+  "actions": {}
+}

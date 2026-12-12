@@ -1,0 +1,30 @@
+{
+  "recovered": [
+    {
+      "weapon_id": 4020,
+      "damage_vs_module": 25,
+      "damage_vs_core": 25
+    },
+    {
+      "weapon_id": 4040,
+      "damage_vs_module": 15,
+      "damage_vs_core": 15
+    },
+    {
+      "weapon_id": 4050,
+      "damage_vs_module": 160,
+      "damage_vs_core": 160
+    },
+    {
+      "weapon_id": 4100,
+      "damage_vs_module": 130,
+      "damage_vs_core": 130
+    }
+  ],
+  "private_compatibility_defaults": {
+    "4070": 80,
+    "4071": 80,
+    "1004070": 80,
+    "5004071": 80
+  }
+}

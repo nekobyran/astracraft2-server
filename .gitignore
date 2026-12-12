@@ -1,0 +1,10 @@
+/target/
+/server/target/
+/data/
+*.sqlite*
+*.log
+*.key
+*.pem
+*.apk
+*.jks
+*.env

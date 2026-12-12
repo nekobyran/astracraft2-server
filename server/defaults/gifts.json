@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "sources": [
+    "community sample"
+  ],
+  "gifts": [
+    {
+      "id": 1,
+      "name": "训练兑换",
+      "gift_type": 1,
+      "currency": "coin",
+      "currency_type": 3,
+      "normal_buy_cost": 100,
+      "limit_buy_type": 0,
+      "limit_buy_count": 0,
+      "fixed_rewards": [
+        {
+          "reward_id": 1,
+          "star_coins": 0,
+          "raw_stones": 1,
+          "coin": 0,
+          "items": []
+        }
+      ],
+      "random_rewards": [],
+      "select_blocks": []
+    }
+  ]
+}

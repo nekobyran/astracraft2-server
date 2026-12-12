@@ -316,36 +316,47 @@ pub(crate) fn tutorial_gatling_target(
     origin: [f32; 3],
     direction: [f32; 3],
 ) -> Option<u32> {
-    const REACH: f32 = 500.0;
-    const RAY_RADIUS: f32 = 5.0;
-    let actor = room.bots.actor(npc)?;
-    if !actor.is_alive()
-        || room.bots.is_protected(npc)
-        || !hitscan::targetable_enemy(room, owner, npc)
-    {
-        return None;
-    }
-    let scene_limit = room
-        .geometry
-        .as_ref()?
-        .sphere_cast_distance(origin, direction, REACH, RAY_RADIUS)?;
+    stage_contact(room, owner, [npc], origin, direction, 500.0, 5.0)
+        .map(|hit| hit.block_hash)
+}
+
+/// Query the scene once for the whole wave. The closest visible live cell
+/// wins across all NPCs, independent of the order in which they were added.
+pub(crate) fn stage_contact(
+    room: &ArenaRoom,
+    owner: u64,
+    targets: impl IntoIterator<Item = u64>,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f32,
+    radius: f32,
+) -> Option<hitscan::HitTarget> {
+    let mut limit = room.geometry.as_ref()?
+        .sphere_cast_distance(origin, direction, reach, radius)?;
     let half = f64::from(BLOCK_SIZE) * 0.5;
     let cube = Cuboid::new(Vector::new(half, half, half));
     let mut best = None;
-    for (&hash, block) in room.bots.health(npc)? {
-        if block.hp == 0 {
+    for npc in targets {
+        let Some(actor) = room.bots.actor(npc) else { continue };
+        if !actor.is_alive() || room.bots.is_protected(npc)
+            || !hitscan::targetable_enemy(room, owner, npc)
+        {
             continue;
         }
-        let pose = pose_at(actor.snapshot(), hash)?;
-        if let Some(distance) =
-            sphere_contact(origin, direction, &pose, &cube, REACH, RAY_RADIUS).ok()?
-            && distance < scene_limit
-            && best.is_none_or(|(prior, _)| distance < prior)
-        {
-            best = Some((distance, hash));
+        for (&hash, block) in room.bots.health(npc)? {
+            if block.hp == 0 {
+                continue;
+            }
+            let pose = pose_at(actor.snapshot(), hash)?;
+            if let Some(distance) = sphere_contact(origin, direction, &pose, &cube, reach, radius).ok()?
+                && distance < limit
+            {
+                limit = distance;
+                best = Some(hitscan::HitTarget { target: npc, block_hash: hash });
+            }
         }
     }
-    best.map(|(_, hash)| hash)
+    best
 }
 
 fn tank_contacts(

@@ -13,7 +13,7 @@ impl IdentityCore {
         ticket: crate::arena::MemberId,
         block_id: u64,
     ) -> Result<(), IdentityError> {
-        use crate::arena::combat::{hitscan, skill_emitter::SkillEmitter};
+        use crate::arena::combat::{firegun_hit, skill_emitter::SkillEmitter};
         use crate::arena_infinite::DamageSource;
 
         let Some(trial) = self.game_sessions.get(&ticket).and_then(Option::as_ref)
@@ -37,11 +37,10 @@ impl IdentityCore {
         let action = b"damage_4040";
         let Some(range) = catalog.direct_ray_damage_range(4040, 4040, action)
         else { return Ok(()) };
-        let Some(hit) = hitscan::find_target(room, owner, origin, direction, range)
+        // raycast_emit_4040 has geom.type 0 with size [5, 0, 0].
+        let targets = room.bots.guids().into_iter().filter(|guid| trial.wave_target(*guid).is_some());
+        let Some(hit) = firegun_hit::stage_contact(room, owner, targets, origin, direction, range, 5.0)
         else { return Ok(()) };
-        if trial.wave_target(hit.target).is_none() {
-            return Ok(());
-        }
         let damage = catalog.weapon_damage(4040).ok_or(IdentityError::Protocol)?;
         let Some(outcome) = room.resolve_bot_hit_from(
             owner, hit.target, hit.block_hash, damage.damage_vs_module, action, true, catalog,

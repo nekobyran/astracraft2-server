@@ -35,12 +35,28 @@ pub const EMP_STAGE_ID: u32 = 1110;
 pub const SHIELD_STAGE_ID: u32 = 1150;
 /// Builder tutorial, with a recovered starter and one builder in the bag.
 pub const BUILDER_STAGE_ID: u32 = 1230;
-const SHIELD_TASK: u32 = 280;
-const SHIELD_CIRCLES: [[f32; 3]; 3] = [
-    [-2030.0, 13.0, 1510.0],
-    [-2565.0, 13.0, 2035.0],
-    [-2000.0, 13.0, 2620.0],
-];
+pub const JET_STAGE_ID: u32 = 1170;
+
+struct RingCourse {
+    task: u32,
+    kind: u32,
+    positions: [[f32; 3]; 3],
+}
+
+const JET_COURSE: RingCourse = RingCourse {
+    task: 300,
+    kind: 5026,
+    positions: [[140., 6., 340.], [140., -44., 700.], [140., -119., 1040.]],
+};
+const SHIELD_COURSE: RingCourse = RingCourse {
+    task: 280,
+    kind: 5027,
+    positions: [
+        [-2030.0, 13.0, 1510.0],
+        [-2565.0, 13.0, 2035.0],
+        [-2000.0, 13.0, 2620.0],
+    ],
+};
 /// Stage garage slot (`get_garage_start_index(GARAGE_STAGE_MODE)`), not the
 /// 61030 template id.
 pub const STAGE_SLOT_BLUEPRINT_ID: u32 = 901;
@@ -95,15 +111,16 @@ pub struct TrialState {
     plan_applied: bool,
     current_task: Option<u32>,
     area_trigger: Option<(u64, u32)>,
-    shield_circles: Option<[u64; 3]>,
-    shield_visited: u8,
-    shield_pending: Option<usize>,
+    course_rings: Option<[u64; 3]>,
+    ring_visited: u8,
+    ring_pending: Option<usize>,
     npc_guid: Option<u64>,
     pending_npc_kill: Option<u64>,
     wave: Vec<u64>,
     finished: bool,
     started: bool,
     editor_open: bool,
+    intro_editor_pending: bool,
     state_sync: Option<StateSync>,
     input: Option<InputSync>,
     snapshot: Option<ClientSnapshot>,
@@ -129,15 +146,16 @@ impl TrialState {
             plan_applied: false,
             current_task: crate::stages::trial_stage_entry(stage).and_then(|entry| entry.first_task),
             area_trigger: None,
-            shield_circles: None,
-            shield_visited: 0,
-            shield_pending: None,
+            course_rings: None,
+            ring_visited: 0,
+            ring_pending: None,
             npc_guid: None,
             pending_npc_kill: None,
             wave: Vec::new(),
             finished: false,
             started: false,
             editor_open: false,
+            intro_editor_pending: matches!(stage, 1150 | 1170 | 1220 | 1230),
             state_sync: None,
             input: None,
             snapshot: None,
@@ -161,6 +179,16 @@ impl TrialState {
 
     pub fn started(&self) -> bool {
         self.started
+    }
+
+    pub(crate) fn finish_intro(&mut self) -> Result<Option<Vec<u8>>, TrialError> {
+        if !self.intro_editor_pending || self.started {
+            return Ok(None);
+        }
+        let editor = trial_messages::encode_init_editor_tank(0, &self.plan, &[], 0)
+            .map_err(|_| TrialError::Protocol)?;
+        self.intro_editor_pending = false;
+        Ok(Some(editor))
     }
 
     pub fn editor_open(&self) -> bool {
@@ -288,7 +316,7 @@ impl TrialState {
         };
         frames.push(update.map_err(|_| TrialError::Protocol)?);
         frames.push(trial_messages::encode_item_sync_bag(&self.editor_bag()));
-        if !reenter || self.editor_open {
+        if !self.intro_editor_pending && (!reenter || self.editor_open) {
             frames.push(
                 trial_messages::encode_init_editor_tank(0, &plan, &[], 0)
                     .map_err(|_| TrialError::Protocol)?,
@@ -312,16 +340,16 @@ impl TrialState {
                 frames.push(trial_messages::encode_stage_area_trigger(guid, type_id, pos));
             }
         }
-        if reenter && self.shield_stage_active() {
-            if let Some(ids) = self.shield_circles {
-                for (index, (guid, pos)) in ids.into_iter().zip(SHIELD_CIRCLES).enumerate() {
-                    if self.shield_visited & (1 << index) == 0 || self.shield_pending == Some(index) {
-                        frames.push(trial_messages::encode_stage_area_trigger(guid, 5027, pos));
+        if reenter && let Some(course) = self.ring_course() {
+            if let Some(ids) = self.course_rings {
+                for (index, (guid, pos)) in ids.into_iter().zip(course.positions).enumerate() {
+                    if self.ring_visited & (1 << index) == 0 || self.ring_pending == Some(index) {
+                        frames.push(trial_messages::encode_stage_area_trigger(guid, course.kind, pos));
                     }
                 }
-                let displayed = self.shield_visited.count_ones().min(2);
+                let displayed = self.ring_visited.count_ones().min(2);
                 if displayed > 0 {
-                    frames.push(trial_messages::encode_task_update(SHIELD_TASK, 0, displayed));
+                    frames.push(trial_messages::encode_task_update(course.task, 0, displayed));
                 }
             }
         }
@@ -817,91 +845,97 @@ impl TrialState {
              trial_messages::encode_stage_finish(0, 0, EMP_STAGE_ID)]
     }
 
-    fn shield_stage_active(&self) -> bool {
-        self.stage == SHIELD_STAGE_ID
-            && self.started
-            && !self.finished
-            && self.current_task == Some(SHIELD_TASK)
+    fn ring_course(&self) -> Option<&'static RingCourse> {
+        let course = match self.stage {
+            SHIELD_STAGE_ID => &SHIELD_COURSE,
+            JET_STAGE_ID => &JET_COURSE,
+            _ => return None,
+        };
+        (self.started && !self.finished && self.current_task == Some(course.task)).then_some(course)
     }
 
     /// Each instance has its own stable GUID. The original row does not
     /// impose a traversal order, so the private server accepts any order.
-    pub(crate) fn start_shield_circles(&mut self) -> Vec<Vec<u8>> {
-        if !self.shield_stage_active() || self.shield_circles.is_some() {
+    pub(crate) fn start_course_rings(&mut self) -> Vec<Vec<u8>> {
+        let Some(course) = self.ring_course() else { return Vec::new() };
+        if self.course_rings.is_some() {
             return Vec::new();
         }
         let ids = std::array::from_fn(|_| crate::world::next_entity_guid());
-        self.shield_circles = Some(ids);
-        ids.into_iter().zip(SHIELD_CIRCLES)
-            .map(|(guid, pos)| trial_messages::encode_stage_area_trigger(guid, 5027, pos))
+        self.course_rings = Some(ids);
+        ids.into_iter().zip(course.positions)
+            .map(|(guid, pos)| trial_messages::encode_stage_area_trigger(guid, course.kind, pos))
             .collect()
     }
 
-    pub(crate) fn advance_shield_circle(&mut self) -> Vec<Vec<u8>> {
-        if !self.shield_stage_active() || self.shield_pending.is_some() {
+    pub(crate) fn advance_course_ring(&mut self) -> Vec<Vec<u8>> {
+        let Some(course) = self.ring_course() else { return Vec::new() };
+        if self.ring_pending.is_some() {
             return Vec::new();
         }
-        let (Some(ids), Some(snapshot)) = (self.shield_circles, self.snapshot) else {
+        let (Some(ids), Some(snapshot)) = (self.course_rings, self.snapshot) else {
             return Vec::new();
         };
         if !snapshot.pos.iter().all(|value| value.is_finite()) {
             return Vec::new();
         }
-        for (index, pos) in SHIELD_CIRCLES.into_iter().enumerate() {
-            if self.shield_visited & (1 << index) != 0 {
+        for (index, pos) in course.positions.into_iter().enumerate() {
+            if self.ring_visited & (1 << index) != 0 {
                 continue;
             }
-            // As in stage 1010, the recovered radius is a private horizontal
-            // trigger test. The original collider height is not known.
+            // The jet course has multiple elevations. Preserve the original
+            // horizontal check only for the existing shield course.
             let dx = snapshot.pos[0] - pos[0];
             let dz = snapshot.pos[2] - pos[2];
-            if dx * dx + dz * dz > 100.0 * 100.0 {
+            let dy = if self.stage == JET_STAGE_ID { snapshot.pos[1] - pos[1] } else { 0.0 };
+            if dx * dx + dy * dy + dz * dz > 100.0 * 100.0 {
                 continue;
             }
-            self.shield_visited |= 1 << index;
-            let count = self.shield_visited.count_ones();
+            self.ring_visited |= 1 << index;
+            let count = self.ring_visited.count_ones();
             if count == 3 {
                 // Do not publish the last update until completion persists.
-                self.shield_pending = Some(index);
+                self.ring_pending = Some(index);
                 return Vec::new();
             }
             return vec![
                 crate::arena_messages::delete_entity(ids[index]),
-                trial_messages::encode_task_update(SHIELD_TASK, 0, count),
+                trial_messages::encode_task_update(course.task, 0, count),
             ];
         }
         Vec::new()
     }
 
-    pub(crate) fn shield_completion_pending(&self) -> bool {
-        self.shield_stage_active() && self.shield_pending.is_some()
+    pub(crate) fn ring_completion_pending(&self) -> bool {
+        self.ring_course().is_some() && self.ring_pending.is_some()
     }
 
-    pub(crate) fn finish_shield_stage(&mut self, first_pass: bool) -> Vec<Vec<u8>> {
-        if !self.shield_completion_pending() {
+    pub(crate) fn finish_ring_course(&mut self, first_pass: bool) -> Vec<Vec<u8>> {
+        if !self.ring_completion_pending() {
             return Vec::new();
         }
-        let ids = self.shield_circles.expect("active shield circles");
-        let index = self.shield_pending.take().expect("pending circle");
+        let Some(course) = self.ring_course() else { return Vec::new() };
+        let ids = self.course_rings.expect("active rings");
+        let index = self.ring_pending.take().expect("pending circle");
         self.current_task = None;
         self.finished = true;
         vec![
             crate::arena_messages::delete_entity(ids[index]),
-            trial_messages::encode_task_update(SHIELD_TASK, 0, 3),
-            trial_messages::encode_task_finish(SHIELD_TASK),
+            trial_messages::encode_task_update(course.task, 0, 3),
+            trial_messages::encode_task_finish(course.task),
             trial_messages::encode_stage_state(3),
-            trial_messages::encode_stage_finish(1, u8::from(first_pass), SHIELD_STAGE_ID),
+            trial_messages::encode_stage_finish(1, u8::from(first_pass), self.stage),
         ]
     }
 
-    pub(crate) fn defeat_shield_stage(&mut self) -> Vec<Vec<u8>> {
-        if !self.shield_stage_active() || self.shield_pending.is_some() {
+    pub(crate) fn defeat_ring_course(&mut self) -> Vec<Vec<u8>> {
+        if self.ring_pending.is_some() {
             return Vec::new();
         }
         let mut output = Vec::new();
-        if let Some(ids) = self.shield_circles {
+        if let Some(ids) = self.course_rings {
             for (index, guid) in ids.into_iter().enumerate() {
-                if self.shield_visited & (1 << index) == 0 {
+                if self.ring_visited & (1 << index) == 0 {
                     output.push(crate::arena_messages::delete_entity(guid));
                 }
             }
@@ -909,7 +943,7 @@ impl TrialState {
         self.current_task = None;
         self.finished = true;
         output.push(trial_messages::encode_stage_state(3));
-        output.push(trial_messages::encode_stage_finish(0, 0, SHIELD_STAGE_ID));
+        output.push(trial_messages::encode_stage_finish(0, 0, self.stage));
         output
     }
 

@@ -125,7 +125,7 @@ pub(super) fn bind_trial_controls(
     plan: &mut BlueprintData,
     combat: &crate::arena::combat::CombatCatalog,
 ) {
-    if !matches!(stage, 1030 | 1060) || !plan.skill_plan.is_empty() {
+    if !matches!(stage, 1030 | 1060 | 1170 | 1220) || !plan.skill_plan.is_empty() {
         return;
     }
     let mut layout = trial_messages::StaticBlueprintData::from_blueprint(plan);
@@ -137,11 +137,11 @@ impl IdentityCore {
     /// The native stage curtain waits for cinema_begin. The client requests
     /// its opening track during PREPARE, sometimes before the scene ACK.
     pub(super) fn game_stage_cinema(
-        game: &GameSession,
+        game: &mut GameSession,
         message_id: u16,
         payload: &[u8],
     ) -> Result<Vec<ClearFrame>, IdentityError> {
-        let Some(trial) = game.trial.as_ref() else { return Ok(Vec::new()) };
+        let Some(trial) = game.trial.as_mut() else { return Ok(Vec::new()) };
         if game.scene_id != trial.scene_id() || trial.started() {
             return Ok(Vec::new());
         }
@@ -155,9 +155,12 @@ impl IdentityCore {
             1232 => 112,
             _ => return Ok(Vec::new()),
         };
-        // 4661 is a notification. The editor and countdown remain client driven.
-        if message_id == 4661 || payload != track.to_be_bytes() {
+        if payload != track.to_be_bytes() {
             return Ok(Vec::new());
+        }
+        if message_id == 4661 {
+            let editor = trial.finish_intro().map_err(|_| IdentityError::Protocol)?;
+            return Ok(editor.into_iter().map(encoded_response).collect());
         }
         Ok(vec![response(1280, crate::fields::encode_u32(track))?])
     }

@@ -9658,8 +9658,8 @@ impl IdentityCore {
                     trial.defeat_wave()
                 } else if melee_stage {
                     trial.defeat_melee_stage()
-                } else if trial.stage() == crate::trial::SHIELD_STAGE_ID {
-                    trial.defeat_shield_stage()
+                } else if matches!(trial.stage(), crate::trial::SHIELD_STAGE_ID | crate::trial::JET_STAGE_ID) {
+                    trial.defeat_ring_course()
                 } else if trial.stage() == crate::trial::EMP_STAGE_ID {
                     trial.defeat_emp_stage()
                 } else {
@@ -19190,7 +19190,7 @@ impl IdentityCore {
                     return Err(IdentityError::Protocol);
                 }
             }
-            if trial.stage() == crate::trial::WAVE_STAGE_ID {
+            if matches!(trial.stage(), crate::trial::WAVE_STAGE_ID | crate::trial::JET_STAGE_ID) {
                 plan.id = crate::trial::STAGE_SLOT_BLUEPRINT_ID;
                 if !identity_stage_editor::valid_stage_plan(&plan, trial.stage()) {
                     return Err(IdentityError::Protocol);
@@ -19379,7 +19379,7 @@ impl IdentityCore {
         }
         let trial = game.trial.as_mut().ok_or(IdentityError::Protocol)?;
         trial.start().map_err(|_| IdentityError::Protocol)?;
-        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID | crate::trial::WAVE_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
+        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID | crate::trial::JET_STAGE_ID | crate::trial::WAVE_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
             && game.arena.is_none()
         {
             let player = self.store.load(game.player).map_err(IdentityError::Store)?;
@@ -19417,7 +19417,7 @@ impl IdentityCore {
             return Ok(frames.into_iter().map(encoded_response).collect());
         }
         Ok(game.trial.as_mut().ok_or(IdentityError::Protocol)?
-            .start_shield_circles().into_iter().map(encoded_response).collect())
+            .start_course_rings().into_iter().map(encoded_response).collect())
     }
 
     /// Stage-scoped telemetry, editor and typed client state messages.
@@ -19436,17 +19436,17 @@ impl IdentityCore {
             return Ok(Vec::new());
         }
         let mut frames = trial.advance_first_stage_area();
-        frames.extend(trial.advance_shield_circle());
-        if trial.shield_completion_pending() {
+        frames.extend(trial.advance_course_ring());
+        if trial.ring_completion_pending() {
             let first_pass = self.store.record_stage_completion(
                 player,
                 &crate::stages::StageRecord {
-                    stage_id: crate::trial::SHIELD_STAGE_ID,
+                    stage_id: trial.stage(),
                     category: crate::stages::TUTORIAL_STAGE_STAR,
                     stars: 1,
                 },
             ).map_err(IdentityError::Store)?;
-            frames.extend(trial.finish_shield_stage(first_pass));
+            frames.extend(trial.finish_ring_course(first_pass));
         }
         Ok(frames.into_iter().map(encoded_response).collect())
     }

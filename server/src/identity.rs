@@ -13218,7 +13218,15 @@ impl IdentityCore {
         for ticket in recipients {
             self.deliver(ticket, vec![pose.clone()])?;
         }
-        Ok(vec![
+        Ok(Self::owner_return_frames(guid, &snapshot, pose))
+    }
+
+    fn owner_return_frames(
+        guid: u64,
+        snapshot: &crate::client_gameplay::ClientSnapshot,
+        pose: Vec<u8>,
+    ) -> Vec<ClearFrame> {
+        vec![
             encoded_response(pose),
             encoded_response(crate::arena_messages::update_pos(
                 guid,
@@ -13229,7 +13237,7 @@ impl IdentityCore {
                 snapshot.frame_cnt,
                 0,
             )),
-        ])
+        ]
     }
 
     /// Whether one `info_combat_actions` row is a presentation action that the
@@ -19434,6 +19442,39 @@ impl IdentityCore {
             .map_err(|_| IdentityError::Protocol)?;
         if message_id != crate::client_gameplay::MSG_SYNC_CLIENT_PHYSICS {
             return Ok(Vec::new());
+        }
+        if let Some((pose, notify)) = trial.recover_fall() {
+            let mut output = Vec::new();
+            if let Some(room_id) = game.arena {
+                let room = self.rooms.get_mut(room_id).ok_or(IdentityError::WrongPhase)?;
+                let member = room.members.get_mut(&game.ticket).ok_or(IdentityError::WrongPhase)?;
+                // A still-running side jet can carry the returned car straight
+                // over the edge again. Use normal cancellation, not a refuel.
+                let jets: Vec<_> = member.skills.iter()
+                    .filter_map(|(&id, skill)| skill.is_active_jet().then_some(id))
+                    .collect();
+                member.snapshot = pose;
+                member.beacon.clear();
+                for block_guid in jets {
+                    let cancel = crate::arena::combat::CombatRequest::Cancel { block_guid };
+                    let result = crate::arena::combat::handle_request(
+                        room, game.ticket, &self.config.combat, cancel,
+                    ).map_err(|_| IdentityError::Protocol)?;
+                    output.extend(result.owner.into_iter().map(encoded_response));
+                    room.forces.retain(|_, force| {
+                        force.owner != game.ticket || force.block_guid != block_guid
+                    });
+                }
+                if let Some(pending) = self.pending_physics.get_mut(&room_id) {
+                    pending.remove(&game.ticket);
+                }
+            }
+            if notify {
+                let guid = player.get() as u64;
+                let full = crate::arena_messages::physics_full(guid, &pose);
+                output.extend(Self::owner_return_frames(guid, &pose, full));
+            }
+            return Ok(output);
         }
         let mut frames = trial.advance_first_stage_area();
         frames.extend(trial.advance_course_ring());

@@ -121,6 +121,7 @@ pub struct TrialState {
     started: bool,
     editor_open: bool,
     intro_editor_pending: bool,
+    returning_from_fall: bool,
     state_sync: Option<StateSync>,
     input: Option<InputSync>,
     snapshot: Option<ClientSnapshot>,
@@ -155,6 +156,7 @@ impl TrialState {
             finished: false,
             started: false,
             editor_open: false,
+            returning_from_fall: false,
             intro_editor_pending: matches!(stage, 1150 | 1170 | 1220 | 1230),
             state_sync: None,
             input: None,
@@ -212,6 +214,42 @@ impl TrialState {
     /// arrived yet.
     pub fn initial_snapshot(&self) -> ClientSnapshot {
         self.initial_snapshot
+    }
+
+    /// Each info_stage.scene_group has its own info_scene.min_y. Restore
+    /// only the pose, keeping the live blueprint, task history and damage.
+    pub(crate) fn recover_fall(&mut self) -> Option<(ClientSnapshot, bool)> {
+        if !self.started || self.finished || self.editor_open {
+            return None;
+        }
+        let floor = match self.stage {
+            1010 | 1150 => -100.0,
+            1011 | 1030 | 1050 | 1100 | 1110 | 1120 | 1160 | 1190 | 1210 => -300.0,
+            1012 | 1070 | 1130 => 0.0,
+            1020 | 1060 | 1170 => -400.0,
+            1040 | 1080 => 4000.0,
+            1090 | 1220 => -30.0,
+            1140 => -10.0,
+            1180 | 1200 | 1230 | 1231 => -500.0,
+            1232 => 70.0,
+            _ => return None,
+        };
+        let reported = self.snapshot?;
+        if reported.pos[1] >= floor {
+            self.returning_from_fall = false;
+            return None;
+        }
+        let mut pose = self.initial_snapshot;
+        pose.frame_cnt = reported.frame_cnt;
+        pose.velocity = [0.0; 3];
+        pose.angular_velocity = [0.0; 3];
+        pose.grounded = 0;
+        pose.in_contact = 0;
+        self.snapshot = Some(pose);
+        // Several owner frames may be in transit before the first reset lands.
+        let notify = !self.returning_from_fall;
+        self.returning_from_fall = true;
+        Some((pose, notify))
     }
 
     pub fn simulate(&self) -> Option<&ToggleClientSimulateReply> {

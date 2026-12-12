@@ -4745,6 +4745,11 @@ impl SkillState {
             )
         })
     }
+    pub(crate) fn is_active_jet(&self) -> bool {
+        self.config.component() == Some("skill_jet")
+            && (self.is_consuming_fuel() || !self.active_force_ids.is_empty())
+    }
+
     pub(crate) fn is_consuming_fuel(&self) -> bool {
         self.fuel.as_ref().is_some_and(|fuel| fuel.consuming)
     }

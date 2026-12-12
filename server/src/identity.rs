@@ -11971,6 +11971,12 @@ impl IdentityCore {
                     .rooms
                     .get_mut(room_id)
                     .ok_or(IdentityError::WrongPhase)?;
+                // Scene 112 is a solo trial without a mode team registry.
+                // Keep the towers allied for both target selection and hit checks.
+                if room.match_type() == 800 && room.map_scene_id() == 112 {
+                    teams.extend(room.bots.guids().into_iter().map(|guid| (guid, 2)));
+                    teams.extend(room.members.values().map(|member| (member.player.id.get() as u64, 1)));
+                }
                 room.combat_teams = teams;
                 room.combat_alive = alive;
                 // Only an ended infinite-arena rule set stops the robots. A

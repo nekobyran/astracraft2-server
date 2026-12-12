@@ -317,6 +317,27 @@ fn attenuate_splash(
     }
 }
 
+// Two upright walking legs extend five cells below their anchors. The
+// training entrance is aligned to the lowest cell, not the core. Only the
+// paired, level support layout has been measured in the Android client.
+fn walking_leg_lift(plan: &BlueprintData) -> Option<f32> {
+    let mut legs = plan.plan.iter().filter(|block| block.block_type == 3503010);
+    let left = legs.next()?;
+    let right = legs.next()?;
+    if legs.next().is_some() || left.rotation != 0 || right.rotation != 0 {
+        return None;
+    }
+    let [x1, y1, z1] = left.position.as_slice() else { return None };
+    let [x2, y2, z2] = right.position.as_slice() else { return None };
+    if *y1 != -1 || y1 != y2 || z1 != z2 || x1.abs_diff(*x2) != 2 {
+        return None;
+    }
+    if plan.plan.iter().any(|block| !matches!(block.block_type, 1001 | 2010 | 3503010)) {
+        return None;
+    }
+    Some((5.0 - f32::from(*y1)) * 10.0)
+}
+
 impl ArenaRoom {
     /// Opens the native `revive_buff` window of one tank (human or robot).
     /// Match rows 700-704 name `revive_buff: 1010`; the server keeps the
@@ -693,6 +714,12 @@ impl ArenaRoom {
                 })
             {
                 waiting_member.snapshot.pos[1] += 3.0;
+                player_pose = Some((waiting_member.snapshot.pos, waiting_member.snapshot.rotation));
+            } else if calibrated_scene
+                && waiting_member.snapshot.pos == [-1582.0, 77.0, -479.0]
+                && let Some(lift) = walking_leg_lift(&waiting_member.plan)
+            {
+                waiting_member.snapshot.pos[1] += lift;
                 player_pose = Some((waiting_member.snapshot.pos, waiting_member.snapshot.rotation));
             }
         }

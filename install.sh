@@ -3,9 +3,9 @@ set -eu
 umask 077
 
 RELEASE_ASSET='astracraft2-server-linux-x86_64.tar.gz'
-DEFAULT_URL="https://github.com/nekobyran/astracraft2-server/releases/latest/download/$RELEASE_ASSET"
+DEFAULT_URL="https://github.com/nekobyran/multiple-universe-server/releases/latest/download/$RELEASE_ASSET"
 
-: "${HOME:?HOME 未设置}"
+: "${HOME:?HOME is not set}"
 INSTALL_DIR=${ASTRACRAFT_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/astracraft2-server}
 ARCHIVE_PATH=${ASTRACRAFT_SERVER_ARCHIVE:-}
 RELEASE_URL=${ASTRACRAFT_SERVER_URL:-$DEFAULT_URL}
@@ -28,50 +28,51 @@ APP_NEXT=
 
 usage() {
     cat <<EOF
-用法:
-  $0 [install] [选项]
+Usage:
+  $0 [install] [options]
   $0 start|stop|restart|status|health|logs
 
-默认安装并启动。安装到当前用户目录，不需要 root，也不使用 systemd。
-Release 资产:
+Installs and starts by default in the current user's directory. Root and systemd are not required.
+Release asset:
   $DEFAULT_URL
 
-命令:
-  install             下载或使用本地压缩包，更新程序并启动；默认命令
-  update              install 的别名
-  start               启动已安装服务
-  stop                停止服务
-  restart             重启服务
-  status              显示进程、配置和健康状态
-  health              检查三个游戏 TCP 端口及大厅 /health
-  logs                查看最近日志
+Commands:
+  install             Download or use a local archive, update and start (default)
+  update              Alias for install
+  start               Start the installed service
+  stop                Stop the service
+  restart             Restart the service
+  status              Show process, configuration, and health status
+  health              Check three game TCP ports and the lobby /health endpoint
+  logs                Show recent logs
 
-选项:
-  --external-address HOST  公开游戏服务：监听 0.0.0.0，并告诉客户端
-                           连接 HOST；只改写这两个配置字段。管理面板不启动
-  --archive PATH           使用本地 Release 压缩包
-  --dir PATH               指定安装目录
-  --url URL                覆盖 Release 下载地址
-  -h, --help               显示帮助
+Options:
+  --external-address HOST  Expose the game service by listening on 0.0.0.0 and
+                           telling clients to connect to HOST. Only these two
+                           configuration fields change. The admin panel is not started
+  --archive PATH           Use a local release archive
+  --dir PATH               Set the installation directory
+  --url URL                Override the release download URL
+  -h, --help               Show help
 
-环境变量:
-  ASTRACRAFT_INSTALL_DIR       安装目录
-  ASTRACRAFT_SERVER_ARCHIVE    本地 Release 压缩包
-  ASTRACRAFT_SERVER_URL        Release 下载地址
-  ASTRACRAFT_EXTERNAL_ADDRESS  安装或更新时公开的游戏地址
+Environment variables:
+  ASTRACRAFT_INSTALL_DIR       Installation directory
+  ASTRACRAFT_SERVER_ARCHIVE    Local release archive
+  ASTRACRAFT_SERVER_URL        Release download URL
+  ASTRACRAFT_EXTERNAL_ADDRESS  Advertised game address during installation or update
 
-默认安装目录: $INSTALL_DIR
-默认仅为 127.0.0.1 本机访问。更新保留 config.json、lobby.json 和 data 目录。
+Default installation directory: $INSTALL_DIR
+By default, access is limited to 127.0.0.1. Updates preserve config.json, lobby.json, and the data directory.
 EOF
 }
 
 die() {
-    printf '错误: %s\n' "$*" >&2
+    printf 'Error: %s\n' "$*" >&2
     exit 1
 }
 
 warn() {
-    printf '提示: %s\n' "$*" >&2
+    printf 'Notice: %s\n' "$*" >&2
 }
 
 say() {
@@ -82,17 +83,17 @@ cleanup_work() {
     [ -n "${WORK_DIR:-}" ] && [ -e "$WORK_DIR" ] || return 0
     case "$WORK_DIR" in
         "$TMP_ROOT"/astracraft2-install.*) rm -rf -- "$WORK_DIR" ;;
-        *) warn "未清理非预期临时目录: $WORK_DIR" ;;
+        *) warn "Unexpected temporary directory was not removed: $WORK_DIR" ;;
     esac
 }
 trap cleanup_work EXIT
 
 require_user() {
-    [ "$(id -u)" -ne 0 ] || die '请使用普通用户运行，不要使用 sudo 或 root。'
-    [ "$(uname -s)" = Linux ] || die '此脚本只支持 Linux。'
+    [ "$(id -u)" -ne 0 ] || die 'Run as a regular user, not with sudo or as root.'
+    [ "$(uname -s)" = Linux ] || die 'This script supports Linux only.'
     case "$(uname -m)" in
         x86_64|amd64) ;;
-        *) die "只支持 Linux x86_64，当前架构为 $(uname -m)。" ;;
+        *) die "Only Linux x86_64 is supported; current architecture: $(uname -m)." ;;
     esac
 }
 
@@ -103,11 +104,11 @@ resolve_install_root() {
         *) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
     esac
     if [ "$create" -eq 1 ]; then
-        mkdir -p "$INSTALL_DIR" || die "无法创建安装目录: $INSTALL_DIR"
+        mkdir -p "$INSTALL_DIR" || die "Cannot create installation directory: $INSTALL_DIR"
     fi
-    [ -d "$INSTALL_DIR" ] || die "安装目录不存在: $INSTALL_DIR"
-    INSTALL_DIR=$(cd "$INSTALL_DIR" && pwd -P) || die "无法解析安装目录: $INSTALL_DIR"
-    [ "$INSTALL_DIR" != / ] || die '拒绝以根目录作为安装目录。'
+    [ -d "$INSTALL_DIR" ] || die "Installation directory does not exist: $INSTALL_DIR"
+    INSTALL_DIR=$(cd "$INSTALL_DIR" && pwd -P) || die "Cannot resolve installation directory: $INSTALL_DIR"
+    [ "$INSTALL_DIR" != / ] || die 'The root directory cannot be used as the installation directory.'
 
     APP_DIR="$INSTALL_DIR/app"
     CONFIG_FILE="$APP_DIR/config.json"
@@ -123,16 +124,16 @@ safe_remove_under_install() {
     target=$1
     [ -e "$target" ] || return 0
     [ -d "$target" ] && [ ! -L "$target" ] && [ "$(realpath -e -- "$target")" = "$target" ] ||
-        die '无法确认安装子目录的实际路径。'
-    [ -f "$target/.astracraft-managed" ] || die '目录不是本安装器创建，拒绝移除。'
-    [ -n "$target" ] || die '拒绝删除空路径。'
-    [ "$target" != "$INSTALL_DIR" ] || die '拒绝删除整个安装目录。'
+        die 'Cannot verify the actual path of the installation subdirectory.'
+    [ -f "$target/.astracraft-managed" ] || die 'Directory was not created by this installer; refusing to remove it.'
+    [ -n "$target" ] || die 'Refusing to remove an empty path.'
+    [ "$target" != "$INSTALL_DIR" ] || die 'Refusing to remove the entire installation directory.'
     case "$target" in
         "$INSTALL_DIR"/*) ;;
-        *) die "拒绝删除安装目录之外的路径: $target" ;;
+        *) die "Refusing to remove a path outside the installation directory: $target" ;;
     esac
     case "$target" in
-        */../*|*/..) die "拒绝删除含 .. 的路径: $target" ;;
+        */../*|*/..) die "Refusing to remove a path containing ..: $target" ;;
     esac
     rm -rf -- "$target"
 }
@@ -153,7 +154,7 @@ set_json_string() {
     file=$1
     key=$2
     value=$3
-    config_has_key "$key" "$file" || die "配置缺少字段: $key"
+    config_has_key "$key" "$file" || die "Configuration is missing field: $key"
     temp="$file.tmp.$$"
     sed "s|\"$key\"[[:space:]]*:[[:space:]]*\"[^\"]*\"|\"$key\": \"$value\"|" "$file" >"$temp"
     mv "$temp" "$file"
@@ -317,28 +318,28 @@ health_quiet() {
 
 health_command() {
     if ! pid=$(running_pid); then
-        say '服务未运行。'
+        say 'The service is not running.'
         return 1
     fi
     if ! load_config "$CONFIG_FILE"; then
-        say "配置无效或健康端口未启用: $CONFIG_FILE"
+        say "Invalid configuration or health port is disabled: $CONFIG_FILE"
         return 1
     fi
-    say "进程 PID: $pid"
+    say "Process PID: $pid"
     for check in "auth:$AUTH_PORT" "login:$LOGIN_PORT" "game:$GAME_PORT" "lobby:$LOBBY_PORT"; do
         name=${check%%:*}
         port=${check#*:}
         if tcp_health "$HEALTH_HOST" "$port" 2; then
-            say "TCP $name: 正常 ($HEALTH_HOST:$port)"
+            say "TCP $name: OK ($HEALTH_HOST:$port)"
         else
-            say "TCP $name: 失败 ($HEALTH_HOST:$port)"
+            say "TCP $name: FAILED ($HEALTH_HOST:$port)"
             return 1
         fi
     done
     if http_health "$HEALTH_HOST" "$LOBBY_PORT"; then
         say 'HTTP /health: ready'
     else
-        say 'HTTP /health: 失败，服务尚未就绪'
+        say 'HTTP /health: FAILED, service not ready'
         return 1
     fi
     return 0
@@ -350,13 +351,13 @@ ensure_runtime_dirs() {
 }
 
 start_service() {
-    [ -f "$BINARY" ] || die "未找到服务端程序: $BINARY"
-    [ -f "$CONFIG_FILE" ] || die "未找到配置: $CONFIG_FILE"
-    load_config "$CONFIG_FILE" || die "配置缺少必需字段，或 lobby_port 未启用: $CONFIG_FILE"
+    [ -f "$BINARY" ] || die "Server executable not found: $BINARY"
+    [ -f "$CONFIG_FILE" ] || die "Configuration not found: $CONFIG_FILE"
+    load_config "$CONFIG_FILE" || die "Configuration is missing required fields or lobby_port is disabled: $CONFIG_FILE"
     ensure_runtime_dirs
 
     if pid=$(running_pid); then
-        say "服务已运行，PID $pid。"
+        say "Service is already running, PID $pid."
         health_command || return 1
         return 0
     fi
@@ -373,26 +374,26 @@ start_service() {
     waited=0
     while [ "$waited" -lt 30 ]; do
         if ! pid_is_server "$pid"; then
-            say '服务进程已退出。'
+            say 'The service process exited.'
             tail -n 40 "$LOG_FILE" 2>/dev/null || true
             rm -f "$PID_FILE"
             return 1
         fi
         if health_quiet; then
-            say "服务已启动，PID $pid。"
-            say "公开地址: $ADVERTISED_IP"
-            say "游戏端口: $AUTH_PORT/$LOGIN_PORT/$GAME_PORT，大厅: $LOBBY_PORT"
-            say "配置: $CONFIG_FILE"
-            say "数据库: $(resolve_config_path "$DB_PATH")"
-            say "日志: $LOG_FILE"
-            say '管理面板: 未启动'
+            say "Service started, PID $pid."
+            say "Advertised address: $ADVERTISED_IP"
+            say "Game ports: $AUTH_PORT/$LOGIN_PORT/$GAME_PORT, lobby: $LOBBY_PORT"
+            say "Configuration: $CONFIG_FILE"
+            say "Database: $(resolve_config_path "$DB_PATH")"
+            say "Log: $LOG_FILE"
+            say 'Management panel: not started'
             return 0
         fi
         sleep 1
         waited=$((waited + 1))
     done
 
-    say '30 秒内未通过端口与 /health 检查。'
+    say 'Port and /health checks did not pass within 30 seconds.'
     tail -n 40 "$LOG_FILE" 2>/dev/null || true
     return 1
 }
@@ -400,10 +401,10 @@ start_service() {
 stop_service() {
     if ! pid=$(running_pid); then
         rm -f "$PID_FILE"
-        say '服务已停止。'
+        say 'Service is stopped.'
         return 0
     fi
-    kill -TERM "$pid" 2>/dev/null || die "无法停止 PID $pid。"
+    kill -TERM "$pid" 2>/dev/null || die "Cannot stop PID $pid."
     waited=0
     while pid_is_server "$pid"; do
         if [ "$waited" -ge 40 ]; then
@@ -414,7 +415,7 @@ stop_service() {
         waited=$((waited + 1))
     done
     rm -f "$PID_FILE"
-    say "服务已停止，PID $pid。"
+    say "Service stopped, PID $pid."
 }
 
 restart_service() {
@@ -423,25 +424,25 @@ restart_service() {
 }
 
 status_service() {
-    say "安装目录: $INSTALL_DIR"
-    say "配置文件: $CONFIG_FILE"
+    say "Installation directory: $INSTALL_DIR"
+    say "Configuration file: $CONFIG_FILE"
     if pid=$(running_pid); then
-        say "进程: 运行中，PID $pid"
+        say "Process: running, PID $pid"
         if health_quiet; then
-            say '健康: ready'
+            say 'Health: ready'
             return 0
         fi
-        say '健康: 异常'
+        say 'Health: unhealthy'
         return 1
     fi
-    say '进程: 未运行'
+    say 'Process: not running'
     return 3
 }
 
 ensure_work_dir() {
     if [ -z "$WORK_DIR" ]; then
         WORK_DIR=$(mktemp -d "$TMP_ROOT/astracraft2-install.XXXXXX") ||
-            die '无法创建临时目录。'
+            die 'Cannot create temporary directory.'
     fi
 }
 
@@ -451,22 +452,22 @@ download_archive() {
             /*) ARCHIVE_FILE=$ARCHIVE_PATH ;;
             *) ARCHIVE_FILE="$PWD/$ARCHIVE_PATH" ;;
         esac
-        [ -f "$ARCHIVE_FILE" ] || die "本地压缩包不存在: $ARCHIVE_FILE"
+        [ -f "$ARCHIVE_FILE" ] || die "Local archive does not exist: $ARCHIVE_FILE"
         return 0
     fi
 
     ensure_work_dir
     ARCHIVE_FILE="$WORK_DIR/$RELEASE_ASSET"
-    say "下载: $RELEASE_URL"
+    say "Download: $RELEASE_URL"
     if command -v curl >/dev/null 2>&1; then
         curl --fail --location --retry 2 --output "$ARCHIVE_FILE" "$RELEASE_URL" ||
-            die 'Release 下载失败。'
+            die 'Release download failed.'
     elif command -v wget >/dev/null 2>&1; then
-        wget -O "$ARCHIVE_FILE" "$RELEASE_URL" || die 'Release 下载失败。'
+        wget -O "$ARCHIVE_FILE" "$RELEASE_URL" || die 'Release download failed.'
     else
-        die '需要 curl 或 wget 下载 Release，或通过 ASTRACRAFT_SERVER_ARCHIVE 指定本地压缩包。'
+        die 'curl or wget is required to download the release, or specify a local archive with ASTRACRAFT_SERVER_ARCHIVE.'
     fi
-    [ -s "$ARCHIVE_FILE" ] || die '下载的压缩包为空。'
+    [ -s "$ARCHIVE_FILE" ] || die 'Downloaded archive is empty.'
 }
 
 extract_archive() {
@@ -474,23 +475,23 @@ extract_archive() {
     STAGE_DIR="$WORK_DIR/package"
     mkdir "$STAGE_DIR"
     entries="$WORK_DIR/entries.txt"
-    tar -tzf "$ARCHIVE_FILE" >"$entries" || die '无法读取 Release 压缩包。'
+    tar -tzf "$ARCHIVE_FILE" >"$entries" || die 'Cannot read the release archive.'
     while IFS= read -r raw_entry; do
         entry=${raw_entry#./}
         [ -n "$entry" ] || continue
         case "$entry" in
-            /*) die "压缩包包含不安全路径: $raw_entry" ;;
+            /*) die "Archive contains an unsafe path: $raw_entry" ;;
         esac
         case "/$entry/" in
-            */../*) die "压缩包包含路径穿越: $raw_entry" ;;
+            */../*) die "Archive contains path traversal: $raw_entry" ;;
         esac
     done <"$entries"
     tar -xzf "$ARCHIVE_FILE" -C "$STAGE_DIR" --no-same-owner ||
-        die '解压 Release 失败。'
-    [ -f "$STAGE_DIR/server" ] || die 'Release 解压根目录缺少 server。'
-    [ -f "$STAGE_DIR/config.json" ] || die 'Release 解压根目录缺少 config.json。'
-    [ -f "$STAGE_DIR/lobby.json" ] || die 'Release 解压根目录缺少 lobby.json。'
-    [ ! -L "$STAGE_DIR/server" ] || die 'Release 的 server 不能是符号链接。'
+        die 'Release extraction failed.'
+    [ -f "$STAGE_DIR/server" ] || die 'Release archive root is missing server.'
+    [ -f "$STAGE_DIR/config.json" ] || die 'Release archive root is missing config.json.'
+    [ -f "$STAGE_DIR/lobby.json" ] || die 'Release archive root is missing lobby.json.'
+    [ ! -L "$STAGE_DIR/server" ] || die 'Release server must not be a symbolic link.'
 }
 
 prepare_app_next() {
@@ -505,7 +506,7 @@ prepare_app_next() {
         if [ -n "$EXTERNAL_ADDRESS" ]; then
             set_json_string "$APP_NEXT/config.json" bind_ip 0.0.0.0
             set_json_string "$APP_NEXT/config.json" advertised_ip "$EXTERNAL_ADDRESS"
-            say "已将游戏服务地址改为 $EXTERNAL_ADDRESS；其余配置和用户数据保留。"
+            say "Game service address changed to $EXTERNAL_ADDRESS; other configuration and user data were preserved."
         fi
     else
         if [ -n "$EXTERNAL_ADDRESS" ]; then
@@ -520,7 +521,7 @@ prepare_app_next() {
         set_json_string "$APP_NEXT/config.json" db_path ../data/players.sqlite
         if [ -n "${ASTRACRAFT_BASE_PORT:-}" ]; then
             is_port "$ASTRACRAFT_BASE_PORT" && [ "$ASTRACRAFT_BASE_PORT" -le 65531 ] ||
-                die '首次安装指定的端口范围无效。'
+                die 'The port range specified for initial installation is invalid.'
             for entry in auth_port:0 login_port:1 game_port:2 lobby_port:4; do
                 key=${entry%:*}
                 port=$((ASTRACRAFT_BASE_PORT + ${entry#*:}))
@@ -528,7 +529,7 @@ prepare_app_next() {
             done
         fi
         chmod 600 "$APP_NEXT/config.json"
-        say '已生成首次安装配置。'
+        say 'Initial installation configuration generated.'
     fi
 
     if [ -f "$LOBBY_FILE" ]; then
@@ -538,7 +539,7 @@ prepare_app_next() {
 
     if ! validate_app_tree "$APP_NEXT"; then
         safe_remove_under_install "$APP_NEXT"
-        die 'Release 配置引用的数据文件不完整或 lobby_port 无效。'
+        die 'Data files referenced by the release configuration are incomplete or lobby_port is invalid.'
     fi
 }
 
@@ -548,7 +549,7 @@ install_server() {
     prepare_app_next
 
     if [ -e "$APP_DIR" ] && { [ -L "$APP_DIR" ] || [ ! -f "$APP_DIR/.astracraft-managed" ]; }; then
-        die '已有目录未由本安装器管理，拒绝替换。'
+        die 'Existing directory is not managed by this installer; refusing to replace it.'
     fi
     if running_pid >/dev/null; then
         stop_service
@@ -564,14 +565,14 @@ install_server() {
             mv "$previous" "$APP_DIR"
             start_service
         fi
-        die '新版本未通过启动检查。'
+        die 'The new version failed its startup checks.'
     fi
 }
 
 validate_external_address() {
     [ -z "$EXTERNAL_ADDRESS" ] && return 0
     case "$EXTERNAL_ADDRESS" in
-        *[!A-Za-z0-9.-]*) die '外部游戏地址只能包含字母、数字、点和连字符。' ;;
+        *[!A-Za-z0-9.-]*) die 'The external game address may contain only letters, numbers, dots, and hyphens.' ;;
     esac
 }
 
@@ -582,22 +583,22 @@ main() {
                 COMMAND=$1
                 ;;
             --external-address)
-                [ "$#" -ge 2 ] || die '--external-address 需要地址。'
+                [ "$#" -ge 2 ] || die '--external-address requires an address.'
                 EXTERNAL_ADDRESS=$2
                 shift
                 ;;
             --archive)
-                [ "$#" -ge 2 ] || die '--archive 需要路径。'
+                [ "$#" -ge 2 ] || die '--archive requires a path.'
                 ARCHIVE_PATH=$2
                 shift
                 ;;
             --dir)
-                [ "$#" -ge 2 ] || die '--dir 需要路径。'
+                [ "$#" -ge 2 ] || die '--dir requires a path.'
                 INSTALL_DIR=$2
                 shift
                 ;;
             --url)
-                [ "$#" -ge 2 ] || die '--url 需要地址。'
+                [ "$#" -ge 2 ] || die '--url requires a URL.'
                 RELEASE_URL=$2
                 shift
                 ;;
@@ -607,7 +608,7 @@ main() {
                 ;;
             *)
                 usage >&2
-                die "未知参数: $1"
+                die "Unknown argument: $1"
                 ;;
         esac
         shift
@@ -646,7 +647,7 @@ main() {
             if [ -f "$LOG_FILE" ]; then
                 tail -n 100 "$LOG_FILE"
             else
-                say '暂无日志。'
+                say 'No logs available.'
             fi
             ;;
     esac

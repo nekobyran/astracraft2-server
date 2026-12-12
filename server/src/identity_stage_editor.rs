@@ -134,6 +134,34 @@ pub(super) fn bind_trial_controls(
 }
 
 impl IdentityCore {
+    /// The native stage curtain waits for cinema_begin. The client requests
+    /// its opening track during PREPARE, sometimes before the scene ACK.
+    pub(super) fn game_stage_cinema(
+        game: &GameSession,
+        message_id: u16,
+        payload: &[u8],
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        let Some(trial) = game.trial.as_ref() else { return Ok(Vec::new()) };
+        if game.scene_id != trial.scene_id() || trial.started() {
+            return Ok(Vec::new());
+        }
+        // info_stage.cinema_on_start. Other trials have no opening track.
+        let track: u32 = match trial.stage() {
+            1150 => 20,
+            1170 => 10,
+            1220 => 30,
+            1230 => 110,
+            1231 => 111,
+            1232 => 112,
+            _ => return Ok(Vec::new()),
+        };
+        // 4661 is a notification. The editor and countdown remain client driven.
+        if message_id == 4661 || payload != track.to_be_bytes() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![response(1280, crate::fields::encode_u32(track))?])
+    }
+
     /// Game4630: switch this session into one recovered trial stage.
     pub(super) fn game_stage_play_request(
         &mut self,

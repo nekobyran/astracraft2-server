@@ -246,7 +246,7 @@ pid_is_server() {
     esac
     kill -0 "$pid" 2>/dev/null || return 1
     [ -r "/proc/$pid/cmdline" ] || return 1
-    first_arg=$(tr '\0' '\n' <"/proc/$pid/cmdline" | head -n 1)
+    IFS= read -r -d '' first_arg 2>/dev/null <"/proc/$pid/cmdline" || return 1
     [ "$first_arg" = "$BINARY" ]
 }
 

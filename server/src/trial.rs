@@ -25,6 +25,7 @@ use crate::world::{SceneConfig, World};
 pub const FIRST_STAGE_ID: u32 = 1010;
 /// The delete-module tutorial, independent of the same-numbered core type.
 pub const DELETE_STAGE_ID: u32 = 1011;
+pub const WAVE_STAGE_ID: u32 = 1030;
 pub const LEAP_STAGE_ID: u32 = 1060;
 /// First melee tutorial, with three independently identified NPC objectives.
 pub const MELEE_STAGE_ID: u32 = 1012;
@@ -99,6 +100,7 @@ pub struct TrialState {
     shield_pending: Option<usize>,
     npc_guid: Option<u64>,
     pending_npc_kill: Option<u64>,
+    wave: Vec<u64>,
     finished: bool,
     started: bool,
     editor_open: bool,
@@ -132,6 +134,7 @@ impl TrialState {
             shield_pending: None,
             npc_guid: None,
             pending_npc_kill: None,
+            wave: Vec::new(),
             finished: false,
             started: false,
             editor_open: false,
@@ -300,6 +303,9 @@ impl TrialState {
         }));
         if let Some(task) = self.current_task {
             frames.push(trial_messages::encode_task_add(task));
+            if reenter && self.stage == WAVE_STAGE_ID && task == 100 && self.wave.len() < 3 {
+                frames.push(trial_messages::encode_task_update(100, 0, 3 - self.wave.len() as u32));
+            }
         }
         if reenter && let Some((guid, task)) = self.area_trigger {
             if let Some((type_id, pos, _)) = Self::area_target(task) {
@@ -638,6 +644,62 @@ impl TrialState {
             trial_messages::encode_stage_state(3),
             trial_messages::encode_stage_finish(0, 0, FIRST_STAGE_ID),
         ]
+    }
+
+    pub(crate) fn needs_first_wave(&self) -> bool {
+        self.stage == WAVE_STAGE_ID && self.started && !self.finished
+            && self.current_task == Some(90) && self.wave.is_empty()
+    }
+
+    pub(crate) fn set_wave(&mut self, targets: Vec<u64>) {
+        self.wave = targets;
+    }
+
+    pub(crate) fn wave_target(&self, guid: u64) -> Option<(u32, usize)> {
+        if self.stage != WAVE_STAGE_ID || !self.started || self.finished || !self.wave.contains(&guid) {
+            return None;
+        }
+        Some((self.current_task?, self.wave.len()))
+    }
+
+    pub(crate) fn credit_wave_target(
+        &mut self, guid: u64, next: Vec<u64>, first_pass: Option<bool>,
+    ) -> Vec<Vec<u8>> {
+        let Some((task, remaining)) = self.wave_target(guid) else { return Vec::new() };
+        if task == 90 && next.len() == 3 {
+            self.wave = next;
+            self.current_task = Some(100);
+            return vec![
+                trial_messages::encode_task_update(90, 0, 1),
+                trial_messages::encode_task_finish(90),
+                trial_messages::encode_task_add(100),
+            ];
+        }
+        if task != 100 || (remaining == 1 && first_pass.is_none()) {
+            return Vec::new();
+        }
+        self.wave.retain(|id| *id != guid);
+        let mut frames = vec![trial_messages::encode_task_update(100, 0, 3 - self.wave.len() as u32)];
+        if self.wave.is_empty() && let Some(first) = first_pass {
+            self.finished = true;
+            self.current_task = None;
+            frames.extend([
+                trial_messages::encode_task_finish(100),
+                trial_messages::encode_stage_state(3),
+                trial_messages::encode_stage_finish(1, u8::from(first), WAVE_STAGE_ID),
+            ]);
+        }
+        frames
+    }
+
+    pub(crate) fn defeat_wave(&mut self) -> Vec<Vec<u8>> {
+        if self.stage != WAVE_STAGE_ID || self.finished || !self.started {
+            return Vec::new();
+        }
+        self.finished = true;
+        self.wave.clear();
+        self.current_task = None;
+        vec![trial_messages::encode_stage_state(3), trial_messages::encode_stage_finish(0, 0, WAVE_STAGE_ID)]
     }
 
     pub(crate) fn melee_stage_task(&self) -> Option<u32> {

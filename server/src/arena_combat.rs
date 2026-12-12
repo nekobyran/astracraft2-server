@@ -119,6 +119,8 @@ pub struct SkillConfig {
     pub flat_trajectory: Option<u8>,
     /// `info_skill.persistence` window of the emitter body, in seconds.
     pub persist_time: Option<f32>,
+    /// Time before the first held action, in seconds.
+    pub prepare_time: Option<f32>,
     pub launch_time: Option<f32>,
     pub hover_height: Option<f32>,
     pub gravity_gun_search_time: Option<f32>,
@@ -2942,6 +2944,7 @@ impl JetFuel {
 #[derive(Clone)]
 pub struct SkillState {
     fuel: Option<JetFuel>,
+    pub(crate) gatling: Option<crate::identity::identity_gatling::HeldGatling>,
     ammunition: Option<AmmunitionState>,
     missile_permit: Option<missile_action::MissilePermit>,
     config: SkillConfig,
@@ -3975,6 +3978,17 @@ pub fn handle_request(
                     crate::arena::volley::mortar::fire(&mut room.munitions, prepared)
                 });
                 accepted_cooldown = Some(state.ready_at);
+                if is_skill && weapon.config.weapon_component.as_deref() == Some("weapon_gatlin") {
+                    let aggregate = match &request {
+                        CombatRequest::Skill { extra_kwargs, .. } => extra_kwargs
+                            .get("button_aggregate")
+                            .and_then(serde_json::Value::as_bool),
+                        _ => None,
+                    };
+                    state.gatling = Some(crate::identity::identity_gatling::HeldGatling::new(
+                        now, weapon.config.prepare_time.unwrap_or(0.0), aggregate,
+                    ));
+                }
                 if matches!(request, CombatRequest::LaunchJet { .. }) {
                     let force_id = room.next_force_id;
                     room.next_force_id = force_id.checked_add(1).ok_or(CombatError)?;
@@ -4409,6 +4423,7 @@ impl SkillState {
                 amount: rates.amount,
                 consuming: false,
             }),
+            gatling: None,
             ammunition: config.ammunition().map(|config| AmmunitionState {
                 amount: f32::from(config.amount),
                 config,
@@ -4643,6 +4658,7 @@ impl SkillState {
 
     pub fn stop(&mut self, config: &SkillConfig, now: Instant) {
         self.update(config, now);
+        self.gatling = None;
         self.active_force_ids.clear();
         if let Some(fuel) = &mut self.fuel {
             fuel.consuming = false;

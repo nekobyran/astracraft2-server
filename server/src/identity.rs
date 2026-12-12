@@ -91,6 +91,8 @@ mod identity_pk_1201_scene;
 mod identity_nightingale_1011;
 #[path = "identity_firegun.rs"]
 mod identity_firegun;
+#[path = "identity_gatling.rs"]
+pub(crate) mod identity_gatling;
 #[path = "identity_bomb_plane.rs"]
 mod identity_bomb_plane;
 #[path = "identity_quantum.rs"]
@@ -168,6 +170,8 @@ mod identity_stage_battle;
 pub(crate) mod identity_stage_gatling;
 #[path = "identity_stage_1012.rs"]
 mod identity_stage_1012;
+#[path = "identity_stage_1030.rs"]
+mod identity_stage_1030;
 #[path = "identity_stage_1110.rs"]
 mod identity_stage_1110;
 
@@ -9571,9 +9575,10 @@ impl IdentityCore {
                     if npc == Some(61000)
                         || (room.map_scene_id() == 111
                             && matches!(npc, Some(61010 | 61020 | 61021)))
+                        || (room.map_scene_id() == 112 && matches!(npc, Some(61040 | 61050)))
                         || (room.map_scene_id() == 120 && npc == Some(61150))
                     {
-                        if room.map_scene_id() == 120 && npc == Some(61150)
+                        if matches!(room.map_scene_id(), 112 | 120) && npc != Some(61000)
                             && let Some(attacker) = room.members.values().find_map(|member| {
                                 let attacker = member.player.id.get() as u64;
                                 (member.entered && fatal_attackers.get(&victim)
@@ -9581,7 +9586,13 @@ impl IdentityCore {
                                     .then_some(attacker)
                             })
                         {
-                            room.stage_1110_kill = Some((victim, attacker));
+                            if room.map_scene_id() == 112 {
+                                if !room.wave_credits.contains(&(victim, attacker)) {
+                                    room.wave_credits.push((victim, attacker));
+                                }
+                            } else {
+                                room.stage_1110_kill = Some((victim, attacker));
+                            }
                         }
                         room.bots.mark_dead(victim);
                     }
@@ -9640,7 +9651,10 @@ impl IdentityCore {
                 .and_then(|session| session.trial.as_mut())
             {
                 let melee_stage = trial.stage() == crate::trial::MELEE_STAGE_ID;
-                let frames = if melee_stage {
+                let wave_stage = trial.stage() == crate::trial::WAVE_STAGE_ID;
+                let frames = if wave_stage {
+                    trial.defeat_wave()
+                } else if melee_stage {
                     trial.defeat_melee_stage()
                 } else if trial.stage() == crate::trial::SHIELD_STAGE_ID {
                     trial.defeat_shield_stage()
@@ -9649,9 +9663,10 @@ impl IdentityCore {
                 } else {
                     trial.defeat_first_stage()
                 };
-                if (melee_stage || trial.stage() == crate::trial::EMP_STAGE_ID) && !frames.is_empty()
+                if (melee_stage || wave_stage || trial.stage() == crate::trial::EMP_STAGE_ID) && !frames.is_empty()
                     && let Some(room) = self.rooms.get_mut(room_id)
                 {
+                    room.wave_credits.clear();
                     room.stage_1110_kill = None;
                     tick.frames.extend(room.bots.clear().into_iter().map(|body| {
                         crate::arena_infinite::ArenaFrame { to: Some(guid), body }
@@ -10186,6 +10201,7 @@ impl IdentityCore {
         self.tick_projection_combat(tick_time)?;
         self.tick_observers()?;
         self.tick_skill_ammunition()?;
+        self.tick_room_gatlings(Instant::now())?;
         self.tick_stage_gatling(Instant::now())?;
         self.tick_room_fireguns(Instant::now())?;
         self.tick_ultimate_shields()?;
@@ -19166,6 +19182,12 @@ impl IdentityCore {
                     return Err(IdentityError::Protocol);
                 }
             }
+            if trial.stage() == crate::trial::WAVE_STAGE_ID {
+                plan.id = crate::trial::STAGE_SLOT_BLUEPRINT_ID;
+                if !identity_stage_editor::valid_stage_plan(&plan, trial.stage()) {
+                    return Err(IdentityError::Protocol);
+                }
+            }
             if trial.stage() == crate::trial::MELEE_STAGE_ID {
                 let mut stage_plan = plan.clone();
                 stage_plan.id = crate::trial::STAGE_SLOT_BLUEPRINT_ID;
@@ -19349,7 +19371,7 @@ impl IdentityCore {
         }
         let trial = game.trial.as_mut().ok_or(IdentityError::Protocol)?;
         trial.start().map_err(|_| IdentityError::Protocol)?;
-        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
+        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID | crate::trial::WAVE_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
             && game.arena.is_none()
         {
             let player = self.store.load(game.player).map_err(IdentityError::Store)?;
@@ -19364,6 +19386,11 @@ impl IdentityCore {
                 &mut game.physics_heartbeat, game.scene_id, room,
             );
             game.arena = Some(room);
+        }
+        if game.trial.as_ref().is_some_and(|trial| trial.needs_first_wave()) {
+            let (targets, frames) = self.spawn_wave(game, 90)?;
+            game.trial.as_mut().ok_or(IdentityError::Protocol)?.set_wave(targets);
+            return Ok(frames.into_iter().map(encoded_response).collect());
         }
         let start_emp = game.trial.as_ref().is_some_and(|trial| {
             trial.emp_stage_needs_spawn()

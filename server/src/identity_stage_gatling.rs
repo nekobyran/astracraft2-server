@@ -15,11 +15,10 @@ const PULSE: Duration = Duration::from_millis(100);
 const SAVE_RETRY: Duration = Duration::from_secs(1);
 
 pub(super) fn owns(game: &GameSession, weapon: u32) -> bool {
-    weapon == WEAPON
-        && game
-            .trial
-            .as_ref()
-            .is_some_and(|trial| trial.stage() == crate::trial::FIRST_STAGE_ID)
+    game.trial.as_ref().is_some_and(|trial| matches!(
+        (trial.stage(), weapon),
+        (crate::trial::FIRST_STAGE_ID, WEAPON) | (crate::trial::WAVE_STAGE_ID, 4040)
+    ))
 }
 
 #[derive(Clone, Copy)]

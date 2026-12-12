@@ -227,6 +227,8 @@ pub struct ArenaRoom {
     pub combat_alive: BTreeMap<u64, bool>,
     /// Actual credited 1110 target death awaiting durable trial completion.
     pub(crate) stage_1110_kill: Option<(u64, u64)>,
+    /// Confirmed deaths for the two waves in scene 112, including simultaneous kills.
+    pub(crate) wave_credits: Vec<(u64, u64)>,
     /// Permission projection from the room's authoritative `info_buff` state.
     /// Durations and 324/325/394 remain owned by `CombatSkillRuntime`; this map
     /// is rebuilt from that runtime after every apply/tick/remove.
@@ -1890,6 +1892,7 @@ impl RoomRegistry {
                 combat_teams: BTreeMap::new(),
                 combat_alive: BTreeMap::new(),
                 stage_1110_kill: None,
+                wave_credits: Vec::new(),
                 spec_perms: BTreeMap::new(),
                 invisible_visible_until: BTreeMap::new(),
                 repair_kits: Vec::new(),

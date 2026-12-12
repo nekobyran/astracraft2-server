@@ -67,6 +67,10 @@ impl IdentityCore {
     /// event in the room allows projectile and contact ticks to settle too.
     pub(super) fn tick_stage_1110(&mut self) -> Result<(), IdentityError> {
         for room_id in self.rooms.ids() {
+            if self.rooms.get(room_id).is_some_and(|room| !room.wave_credits.is_empty()) {
+                self.settle_wave_credits(room_id)?;
+                continue;
+            }
             let Some((target, attacker, ticket)) = self.rooms.get(room_id).and_then(|room| {
                 let (target, attacker) = room.stage_1110_kill?;
                 let ticket = room.members.iter().find_map(|(ticket, member)| {

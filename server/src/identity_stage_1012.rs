@@ -21,12 +21,23 @@ impl IdentityCore {
         task: u32,
     ) -> Result<(u64, Vec<Vec<u8>>), IdentityError> {
         let (npc_id, pos) = target(task).ok_or(IdentityError::Protocol)?;
+        self.spawn_trial_target(game, npc_id, pos, task == 67, [0.0, 0.0, 0.0, 1.0])
+    }
+
+    pub(super) fn spawn_trial_target(
+        &mut self,
+        game: &GameSession,
+        npc_id: u32,
+        pos: [f32; 3],
+        dynamic: bool,
+        rotation: [f32; 4],
+    ) -> Result<(u64, Vec<Vec<u8>>), IdentityError> {
         let room_id = game.arena.ok_or(IdentityError::WrongPhase)?;
         let plan = crate::world::recovered_tank_blueprint(npc_id).ok_or(IdentityError::Protocol)?;
         let slot = crate::arena_bot_runtime::BotSpawnSlot {
             plan,
             pos,
-            rotation: [0.0, 0.0, 0.0, 1.0],
+            rotation,
             entry: crate::arena_bots::BotRobotEntry {
                 type_id: 54002,
                 npc_id: u64::from(npc_id),
@@ -57,7 +68,7 @@ impl IdentityCore {
         policy.motion.speed = 0.0;
         policy.motion.turn_rate = 0.0;
         policy.pin_entrance_plane = false;
-        if task == 67 {
+        if dynamic {
             // 61020 is non-kinematic in info_npc. Its centre is 40 units
             // above its lowest block; the room capsule tracks that height.
             policy.physics.gravity = 300.0;
@@ -67,7 +78,7 @@ impl IdentityCore {
                 center_offset_y: -5.0,
             };
         } else {
-            // The two kinematic templates keep their placed pose while their
+            // Kinematic templates keep their placed pose while their
             // existing robot weapon logic may still run.
             policy.physics.gravity = 0.0;
             policy.body = crate::arena_geometry::CapsuleBody {

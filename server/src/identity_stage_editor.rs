@@ -36,7 +36,7 @@ pub(super) fn valid_builder_stage_plan(plan: &BlueprintData) -> bool {
     valid_stage_plan(plan, crate::trial::BUILDER_STAGE_ID)
 }
 
-fn valid_stage_plan(plan: &BlueprintData, stage: u32) -> bool {
+pub(super) fn valid_stage_plan(plan: &BlueprintData, stage: u32) -> bool {
     if plan.id != crate::trial::STAGE_SLOT_BLUEPRINT_ID {
         return false;
     }

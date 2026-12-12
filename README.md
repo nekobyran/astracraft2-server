@@ -1,4 +1,6 @@
-# Multiple Universe
+# Multiple Universe Server
+
+[Server guide](https://nekobyran.github.io/multiple-universe-server/server/) · [Core-chan model](https://nekobyran.github.io/multiple-universe-server/model/) · [Releases](https://github.com/nekobyran/multiple-universe-server/releases)
 
 A community-maintained Rust game server. The source is public, but **commercial use is prohibited**. Players may voluntarily support an independent server operator personally. Such support must not be collected in the project's name or exchanged for access or privileges. See [LICENSE](LICENSE) for the full terms.
 

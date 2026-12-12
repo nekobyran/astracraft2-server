@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{GameSession, IdentityCore, IdentityError, Phase, encoded_response};
+use super::{GameSession, IdentityCore, IdentityError, Phase, Reader, encoded_response, response, unix_millis};
 use crate::arena::attachment::block_geometry;
 use crate::trial_messages::{self, BlueprintData, TankUpdateSource};
 use crate::wire::ClearFrame;
@@ -118,7 +118,89 @@ fn valid_stage_plan(plan: &BlueprintData, stage: u32) -> bool {
     reached.len() == plan.plan.len()
 }
 
+/// The trial catalog stores only block layouts. Resolve native bindings in the
+/// stage garage, not the template's numeric garage, and keep authored groups.
+pub(super) fn bind_trial_controls(
+    stage: u32,
+    plan: &mut BlueprintData,
+    combat: &crate::arena::combat::CombatCatalog,
+) {
+    if !matches!(stage, 1030 | 1060) || !plan.skill_plan.is_empty() {
+        return;
+    }
+    let mut layout = trial_messages::StaticBlueprintData::from_blueprint(plan);
+    layout.id = crate::trial::STAGE_SLOT_BLUEPRINT_ID;
+    plan.skill_plan = combat.with_default_skill_plan(&layout).skill_plan;
+}
+
 impl IdentityCore {
+    /// Game4630: switch this session into one recovered trial stage.
+    pub(super) fn game_stage_play_request(
+        &mut self,
+        game: &mut GameSession,
+        payload: &[u8],
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        if game.phase != Phase::GameConnected || game.arena.is_some() || game.trial.is_some() {
+            return Err(IdentityError::WrongPhase);
+        }
+        let mut input = Reader::new(payload);
+        let stage = input.u32()?;
+        input.finish()?;
+        self.enter_fresh_trial(game, stage, false)
+    }
+
+    /// A delayed retry for an old scene must not reset the next attempt.
+    pub(super) fn game_stage_restart(
+        &mut self,
+        game: &mut GameSession,
+        payload: &[u8],
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        let mut input = Reader::new(payload);
+        let scene = input.u64()?;
+        input.finish()?;
+        let Some(trial) = game.trial.as_ref() else { return Ok(Vec::new()) };
+        if game.phase != Phase::GameConnected || scene != game.scene_id || scene != trial.scene_id() {
+            return Ok(Vec::new());
+        }
+        self.enter_fresh_trial(game, trial.stage(), true)
+    }
+
+    fn enter_fresh_trial(
+        &mut self,
+        game: &mut GameSession,
+        stage: u32,
+        restart: bool,
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        let scene = crate::world::trial_scene(stage).ok_or(IdentityError::Protocol)?;
+        let entity = self.store.load(game.player).map_err(IdentityError::Store)?;
+        let mut trial = crate::trial::TrialState::new(stage, scene);
+        trial.restore_recovered_starter().map_err(|_| IdentityError::Protocol)?;
+        if matches!(stage, 1030 | 1060) {
+            let mut plan = trial.plan();
+            bind_trial_controls(stage, &mut plan, &self.config.combat);
+            trial.sync_live_plan(plan);
+        }
+        let frames = trial
+            .entry_frames(&entity, unix_millis()?, &self.config.combat)
+            .map_err(|_| IdentityError::Protocol)?;
+        let mut output = Vec::new();
+        if restart {
+            if let Some(room) = game.arena {
+                output.extend(self.leave_arena_services(game.player.get() as u64, room)?);
+                self.rooms.leave(room, game.ticket);
+                game.arena = None;
+                self.pending_physics.remove(&room);
+            }
+            game.physics_heartbeat = None;
+            output.push(response(220, Vec::new())?);
+        }
+        game.scene_id = trial.scene_id();
+        game.trial = Some(trial);
+        game.phase = Phase::GameLoading;
+        output.extend(frames.into_iter().map(encoded_response));
+        Ok(output)
+    }
+
     /// Sync the 1150 shield after editor refits and scene reloads. A live room
     /// retains its authoritative pool instead of reporting every shield full.
     pub(super) fn stage_1150_shield_sync_frames(

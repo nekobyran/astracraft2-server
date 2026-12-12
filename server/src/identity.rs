@@ -4900,9 +4900,9 @@ impl IdentityCore {
             }
             if message_id == crate::client_gameplay::MSG_SYNC_CLIENT_PHYSICS
                 && live_stage_member && !game.leaving_arena
-                && game.trial.as_ref().is_some_and(|trial| trial.stage() == crate::trial::DELETE_STAGE_ID)
+                && game.trial.as_ref().is_some_and(|trial| matches!(trial.stage(), crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID))
             {
-                output.extend(self.advance_delete_stage(game)?);
+                output.extend(self.advance_course(game)?);
             }
             if message_id == crate::client_gameplay::MSG_SYNC_CLIENT_PHYSICS
                 && live_stage_member && !game.leaving_arena
@@ -4931,6 +4931,7 @@ impl IdentityCore {
                 3050 => self.game_hit_circuit_block(game, payload)?,
                 3045 => self.game_place_tank_projection(game, payload)?,
                 3053 => self.game_place_ice_wall(game, payload)?,
+                4635 => self.game_stage_restart(game, payload)?,
                 5000 => self.game_build_block(game, payload)?,
                 5041 => self.game_bomb_self(game, payload)?,
                 5668 => self.game_restore_vehicle_copy(game, payload)?,
@@ -5054,6 +5055,7 @@ impl IdentityCore {
                 }
                 3027 => self.game_cleanup_self(game, payload),
                 4630 => self.game_stage_play_request(game, payload),
+                4635 => self.game_stage_restart(game, payload),
                 4636 => self.game_stage_record_tank(game, payload),
                 3210 => self.game_create_party(game, payload),
                 3224 => self.game_save_party(game, payload),
@@ -6436,31 +6438,6 @@ impl IdentityCore {
         if reported.insert(message_id) {
             eprintln!("unsupported game message ignored messageId={message_id}");
         }
-    }
-
-    /// Game4630: switch this session into one recovered trial stage.
-    fn game_stage_play_request(
-        &mut self,
-        game: &mut GameSession,
-        payload: &[u8],
-    ) -> Result<Vec<ClearFrame>, IdentityError> {
-        if game.phase != Phase::GameConnected || game.arena.is_some() || game.trial.is_some() {
-            return Err(IdentityError::WrongPhase);
-        }
-        let mut input = Reader::new(payload);
-        let stage = input.u32()?;
-        input.finish()?;
-        let scene = crate::world::trial_scene(stage).ok_or(IdentityError::Protocol)?;
-        let entity = self.store.load(game.player).map_err(IdentityError::Store)?;
-        let mut trial = crate::trial::TrialState::new(stage, scene);
-        trial.restore_recovered_starter().map_err(|_| IdentityError::Protocol)?;
-        let frames = trial
-            .entry_frames(&entity, unix_millis()?, &self.config.combat)
-            .map_err(|_| IdentityError::Protocol)?;
-        game.scene_id = trial.scene_id();
-        game.trial = Some(trial);
-        game.phase = Phase::GameLoading;
-        Ok(frames.into_iter().map(encoded_response).collect())
     }
 
     /// Game1023 reloads the active scene after a graphics setting change.
@@ -19181,6 +19158,7 @@ impl IdentityCore {
             if game.phase != Phase::GameConnected || game.scene_id != trial.scene_id() {
                 return Err(IdentityError::WrongPhase);
             }
+            identity_stage_editor::bind_trial_controls(trial.stage(), &mut plan, &self.config.combat);
             if trial.first_stage_task_is(41) {
                 let mut stage_plan = plan.clone();
                 stage_plan.id = crate::trial::STAGE_SLOT_BLUEPRINT_ID;
@@ -19371,7 +19349,7 @@ impl IdentityCore {
         }
         let trial = game.trial.as_mut().ok_or(IdentityError::Protocol)?;
         trial.start().map_err(|_| IdentityError::Protocol)?;
-        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
+        if matches!(trial.stage(), crate::trial::FIRST_STAGE_ID | crate::trial::DELETE_STAGE_ID | crate::trial::LEAP_STAGE_ID | crate::trial::MELEE_STAGE_ID | crate::trial::EMP_STAGE_ID | crate::trial::SHIELD_STAGE_ID | crate::trial::BUILDER_STAGE_ID)
             && game.arena.is_none()
         {
             let player = self.store.load(game.player).map_err(IdentityError::Store)?;

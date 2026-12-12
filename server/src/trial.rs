@@ -25,6 +25,7 @@ use crate::world::{SceneConfig, World};
 pub const FIRST_STAGE_ID: u32 = 1010;
 /// The delete-module tutorial, independent of the same-numbered core type.
 pub const DELETE_STAGE_ID: u32 = 1011;
+pub const LEAP_STAGE_ID: u32 = 1060;
 /// First melee tutorial, with three independently identified NPC objectives.
 pub const MELEE_STAGE_ID: u32 = 1012;
 /// EMP tutorial with one original shielded NPC objective.
@@ -445,6 +446,9 @@ impl TrialState {
             40 => Some((5021, [-2030.0, 15.0, 1510.0], 100.0)),
             62 => Some((5039, [-880.0, 100.0, 50.0], 100.0)),
             63 => Some((5033, [-880.0, 100.0, 400.0], 200.0)),
+            // Scene 115, info_temp_trigger_spawn. The second ring requires task 150.
+            150 => Some((5024, [140.0, 15.0, 340.0], 100.0)),
+            160 => Some((5025, [120.0, -20.0, -250.0], 100.0)),
             1200 => Some((5042, [-109.0, 2.0, 768.0], 180.0)),
             1210 => Some((5043, [-109.0, 239.0, 2377.0], 180.0)),
             _ => None,
@@ -515,25 +519,31 @@ impl TrialState {
         }
         let dx = snapshot.pos[0] - target[0];
         let dz = snapshot.pos[2] - target[2];
-        Some(dx * dx + dz * dz <= radius * radius)
+        // The start of the leap course runs below its first platform.
+        let dy = if self.stage == LEAP_STAGE_ID { snapshot.pos[1] - target[1] } else { 0.0 };
+        Some(dx * dx + dy * dy + dz * dz <= radius * radius)
     }
 
-    fn delete_stage_area(&self) -> Option<(u32, u32, [f32; 3], bool)> {
-        if self.stage != DELETE_STAGE_ID || !self.started || self.finished {
+    fn course_area(&self) -> Option<(u32, u32, [f32; 3], bool)> {
+        if !self.started || self.finished {
             return None;
         }
-        let task = self.current_task.filter(|task| matches!(*task, 62 | 63))?;
+        let task = self.current_task?;
+        match (self.stage, task) {
+            (DELETE_STAGE_ID, 62 | 63) | (LEAP_STAGE_ID, 150 | 160) => {}
+            _ => return None,
+        }
         let (kind, target, radius) = Self::area_target(task)?;
         Some((task, kind, target, self.inside_area(target, radius)?))
     }
 
-    pub(crate) fn delete_stage_finish_reached(&self) -> bool {
-        self.delete_stage_area().is_some_and(|(task, _, _, reached)| task == 63 && reached)
+    pub(crate) fn course_finish_reached(&self) -> bool {
+        self.course_area().is_some_and(|(task, _, _, reached)| matches!(task, 63 | 160) && reached)
     }
 
-    /// The caller must persist completion before passing `first_pass` for 63.
-    pub(crate) fn advance_delete_stage_area(&mut self, first_pass: Option<bool>) -> Vec<Vec<u8>> {
-        let Some((task, kind, target, reached)) = self.delete_stage_area() else {
+    /// The caller must persist completion before passing `first_pass` for the final ring.
+    pub(crate) fn advance_course_area(&mut self, first_pass: Option<bool>) -> Vec<Vec<u8>> {
+        let Some((task, kind, target, reached)) = self.course_area() else {
             return Vec::new();
         };
         let mut frames = Vec::new();
@@ -542,7 +552,7 @@ impl TrialState {
             self.area_trigger = Some((guid, task));
             frames.push(trial_messages::encode_stage_area_trigger(guid, kind, target));
         }
-        if !reached || (task == 63 && first_pass.is_none()) {
+        if !reached || (matches!(task, 63 | 160) && first_pass.is_none()) {
             return frames;
         }
         if let Some((guid, _)) = self.area_trigger.take() {
@@ -550,14 +560,15 @@ impl TrialState {
         }
         frames.push(trial_messages::encode_task_update(task, 0, 1));
         frames.push(trial_messages::encode_task_finish(task));
-        if task == 62 {
-            self.current_task = Some(63);
-            frames.push(trial_messages::encode_task_add(63));
+        if matches!(task, 62 | 150) {
+            let next = if task == 62 { 63 } else { 160 };
+            self.current_task = Some(next);
+            frames.push(trial_messages::encode_task_add(next));
         } else if let Some(first_pass) = first_pass {
             self.current_task = None;
             self.finished = true;
             frames.push(trial_messages::encode_stage_state(3));
-            frames.push(trial_messages::encode_stage_finish(1, u8::from(first_pass), DELETE_STAGE_ID));
+            frames.push(trial_messages::encode_stage_finish(1, u8::from(first_pass), self.stage));
         }
         frames
     }

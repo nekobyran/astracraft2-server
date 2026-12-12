@@ -58,6 +58,7 @@ fn batch(conn: &Connection, sql: &str) -> Result<(), StoreError> {
 /// Create every administration table and add the nullable player columns the
 /// panel needs. Safe to call on a database written by an older build.
 pub fn ensure_schema(conn: &Connection) -> Result<(), StoreError> {
+    crate::registration_invites::ensure_schema(conn)?;
     batch(
         conn,
         "CREATE TABLE IF NOT EXISTS admin_accounts (

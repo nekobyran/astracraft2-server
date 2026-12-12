@@ -32,16 +32,22 @@ pub(crate) fn serve_in_background(listener: TcpListener, db_path: PathBuf) {
 }
 
 fn serve_listener(listener: TcpListener, db_path: PathBuf) {
+    let limits = crate::connection_budget::ListenerBudget::default();
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
+                let Ok(peer) = stream.peer_addr() else { continue };
+                let Some(lease) = limits.acquire(peer.ip()) else { continue };
                 let db_path = db_path.clone();
-                std::thread::spawn(move || {
+                if let Err(error) = std::thread::Builder::new().spawn(move || {
+                    let _lease = lease;
                     if handle_connection(stream, &db_path).is_err() {
                         // Fixed text only; request contents never reach the log.
                         eprintln!("lobby http connection closed");
                     }
-                });
+                }) {
+                    eprintln!("lobby worker unavailable: {error}");
+                }
             }
             Err(_) => eprintln!("lobby http accept failed"),
         }
@@ -63,16 +69,23 @@ fn handle_connection(mut stream: TcpStream, db_path: &Path) -> std::io::Result<(
 fn read_request_head(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut buffer = Vec::with_capacity(512);
     let mut chunk = [0u8; 1024];
+    let deadline = std::time::Instant::now() + READ_TIMEOUT;
     loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(remaining))?;
         let read = stream.read(&mut chunk)?;
         if read == 0 {
             break;
         }
-        buffer.extend_from_slice(&chunk[..read]);
-        if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
+        let overlap = buffer.len().saturating_sub(3);
+        if buffer.len() + read > MAX_REQUEST_BYTES {
+            return Err(std::io::ErrorKind::InvalidData.into());
         }
-        if buffer.len() > MAX_REQUEST_BYTES {
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer[overlap..].windows(4).any(|window| window == b"\r\n\r\n") {
             break;
         }
     }

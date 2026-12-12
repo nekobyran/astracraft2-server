@@ -56,6 +56,7 @@ pub(crate) fn router() -> Router<Arc<AdminState>> {
         )
         .route("/players/{id}/restore", post(restore_player))
         .route("/maintenance/purge", post(purge_players))
+        .merge(crate::registration_invites::router())
         .merge(crate::admin_content::router())
 }
 

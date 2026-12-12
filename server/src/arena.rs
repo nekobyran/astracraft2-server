@@ -84,7 +84,11 @@ pub enum LobbyJoinError {
     RoomFull,
 }
 
+#[path = "lobby_motion.rs"]
+mod lobby_motion;
+
 pub struct ArenaMember {
+    pub(crate) travel: lobby_motion::Travel,
     pub player: Player,
     /// This private match has committed its scene entry; not a client1203 gate.
     pub ready: bool,
@@ -668,6 +672,7 @@ impl ArenaRoom {
             // geometry after this member was reserved. Use that same pose
             // for the owner's first Game110 and the viewers' entry frames.
             waiting_member.snapshot = self.world.initial_snapshot();
+            waiting_member.travel = Default::default();
             waiting_member.last_relayed_physics_frame = None;
             // This original light chassis settled and drove at Y80 in the
             // installed client. The same chassis repeatedly bounced at the
@@ -1514,6 +1519,7 @@ impl ArenaRoom {
             self.fireguns.clear_owner(*ticket);
             self.bomb_planes.clear(*ticket);
             self.piercing_rays.clear_member(*ticket);
+            member.travel = Default::default();
             member.last_relayed_physics_frame = None;
             member.beacon.clear();
         }
@@ -1930,6 +1936,7 @@ impl RoomRegistry {
             respawn_plan: plan.clone(),
             plan,
             snapshot,
+            travel: Default::default(),
             last_relayed_physics_frame: None,
             skills: BTreeMap::new(),
             barrels: BTreeMap::new(),
@@ -2285,6 +2292,7 @@ impl RoomRegistry {
                 respawn_plan: scene_plan.clone(),
                 plan: scene_plan,
                 snapshot,
+                travel: Default::default(),
                 last_relayed_physics_frame: None,
                 skills: BTreeMap::new(),
                 barrels: BTreeMap::new(),
@@ -2355,6 +2363,7 @@ impl RoomRegistry {
                 respawn_plan: plan.clone(),
                 plan,
                 snapshot,
+                travel: Default::default(),
                 last_relayed_physics_frame: None,
                 skills: BTreeMap::new(),
                 barrels: BTreeMap::new(),

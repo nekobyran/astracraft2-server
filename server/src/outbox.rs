@@ -37,7 +37,31 @@ pub struct Outbox {
 
 struct OutboxState {
     frames: VecDeque<ClearFrame>,
+    bytes: usize,
     closed: bool,
+}
+
+impl OutboxState {
+    fn admit(&mut self, count: usize, bytes: usize) -> bool {
+        if self.closed {
+            return false;
+        }
+        if self.frames.len() + count > 4096 || self.bytes + bytes > 4 * 1024 * 1024 {
+            // Never drop an individual sequenced frame and continue a corrupt stream.
+            self.closed = true;
+            self.frames.clear();
+            self.bytes = 0;
+            return false;
+        }
+        self.bytes += bytes;
+        true
+    }
+
+    fn take(&mut self) -> Option<ClearFrame> {
+        let frame = self.frames.pop_front()?;
+        self.bytes -= frame.body.len();
+        Some(frame)
+    }
 }
 
 impl Outbox {
@@ -45,6 +69,7 @@ impl Outbox {
         Self {
             state: Mutex::new(OutboxState {
                 frames: VecDeque::new(),
+                bytes: 0,
                 closed: false,
             }),
             ready: Condvar::new(),
@@ -55,7 +80,8 @@ impl Outbox {
     /// which case nothing is enqueued.
     pub fn push(&self, frame: ClearFrame) -> bool {
         let mut state = self.state.lock().unwrap();
-        if state.closed {
+        if !state.admit(1, frame.body.len()) {
+            self.ready.notify_one();
             return false;
         }
         state.frames.push_back(frame);
@@ -67,8 +93,10 @@ impl Outbox {
     /// Append a batch in order. The batch is all-or-nothing: a closed queue
     /// keeps none of it and returns `false`.
     pub fn extend(&self, frames: Vec<ClearFrame>) -> bool {
+        let bytes = frames.iter().map(|frame| frame.body.len()).sum();
         let mut state = self.state.lock().unwrap();
-        if state.closed {
+        if !state.admit(frames.len(), bytes) {
+            self.ready.notify_one();
             return false;
         }
         let queued = !frames.is_empty();
@@ -85,7 +113,7 @@ impl Outbox {
     pub fn pop(&self) -> Option<ClearFrame> {
         let mut state = self.state.lock().unwrap();
         loop {
-            if let Some(frame) = state.frames.pop_front() {
+            if let Some(frame) = state.take() {
                 return Some(frame);
             }
             if state.closed {
@@ -93,6 +121,22 @@ impl Outbox {
             }
             state = self.ready.wait(state).unwrap();
         }
+    }
+
+    /// Drain only already available frames. Do not delay a lone input.
+    pub(crate) fn batch(&self, target: &mut Vec<ClearFrame>) -> bool {
+        target.clear();
+        let mut state = self.state.lock().unwrap();
+        while state.frames.is_empty() && !state.closed {
+            state = self.ready.wait(state).unwrap();
+        }
+        let mut bytes = 0;
+        while target.len() < 32 && bytes < 32768 {
+            let Some(frame) = state.take() else { break };
+            bytes += frame.body.len();
+            target.push(frame);
+        }
+        !target.is_empty()
     }
 
     /// Stop accepting frames and wake the writer so it can drain and exit.

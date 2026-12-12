@@ -296,14 +296,26 @@ pub fn now_seconds() -> i64 {
 
 /// Login gates configured by the panel (`GET/PUT /api/settings`, category
 /// `login`). Read fresh on every auth attempt so a toggle applies immediately.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginPolicy {
+    pub allow_register: bool,
     pub invite_code_required: bool,
     pub verification_required: bool,
     /// Allow-list used when the invite-code gate is enabled. A required gate
     /// with no non-blank entries rejects every code instead of acting as a
     /// wildcard.
     pub invite_codes: Vec<String>,
+}
+
+impl Default for LoginPolicy {
+    fn default() -> Self {
+        Self {
+            allow_register: true,
+            invite_code_required: false,
+            verification_required: false,
+            invite_codes: Vec::new(),
+        }
+    }
 }
 
 impl LoginPolicy {
@@ -339,6 +351,7 @@ pub fn login_policy(path: &Path) -> LoginPolicy {
             continue;
         };
         match key.as_str() {
+            "allow_register" => policy.allow_register = flag(&value),
             "invite_code_required" => policy.invite_code_required = flag(&value),
             "verification_required" => policy.verification_required = flag(&value),
             "invite_code" => {
@@ -362,7 +375,7 @@ pub fn login_policy(path: &Path) -> LoginPolicy {
     policy
 }
 
-fn flag(value: &serde_json::Value) -> bool {
+pub(crate) fn flag(value: &serde_json::Value) -> bool {
     value
         .as_bool()
         .or_else(|| value.as_str().map(|text| text == "true" || text == "1"))

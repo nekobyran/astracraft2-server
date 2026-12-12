@@ -51,17 +51,22 @@ pub fn decode_message_id(input: &[u8]) -> Option<(u16, usize)> {
     }
 }
 
-pub fn encode_varuint21(mut value: u32) -> Result<Vec<u8>, WireError> {
+pub fn encode_varuint21(value: u32) -> Result<Vec<u8>, WireError> {
+    let mut output = Vec::with_capacity(3);
+    append_varuint21(&mut output, value)?;
+    Ok(output)
+}
+
+fn append_varuint21(output: &mut Vec<u8>, mut value: u32) -> Result<(), WireError> {
     if value > MAX_HEADER_VALUE {
         return Err(WireError::HeaderOverflow);
     }
-    let mut output = Vec::with_capacity(3);
     while value >= 128 {
         output.push(value as u8 | 128);
         value >>= 7;
     }
     output.push(value as u8);
-    Ok(output)
+    Ok(())
 }
 
 pub fn decode_varuint21(input: &[u8]) -> Result<Option<(u32, usize)>, WireError> {
@@ -80,13 +85,19 @@ pub fn decode_varuint21(input: &[u8]) -> Result<Option<(u32, usize)>, WireError>
 }
 
 pub fn encode_clear_frame(frame: &ClearFrame) -> Result<Vec<u8>, WireError> {
-    if frame.body.len() > MAX_BODY_SIZE {
+    let mut encoded = Vec::with_capacity(frame.body.len() + 6);
+    append_frame(&mut encoded, frame.sequence, &frame.body)?;
+    Ok(encoded)
+}
+
+pub(crate) fn append_frame(encoded: &mut Vec<u8>, sequence: u32, body: &[u8]) -> Result<(), WireError> {
+    if body.len() > MAX_BODY_SIZE {
         return Err(WireError::FrameTooLarge);
     }
-    let mut encoded = encode_varuint21(frame.sequence)?;
-    encoded.extend(encode_varuint21(frame.body.len() as u32)?);
-    encoded.extend_from_slice(&frame.body);
-    Ok(encoded)
+    append_varuint21(encoded, sequence)?;
+    append_varuint21(encoded, body.len() as u32)?;
+    encoded.extend_from_slice(body);
+    Ok(())
 }
 
 pub fn decode_clear_frame(input: &[u8]) -> Result<Option<(ClearFrame, usize)>, WireError> {

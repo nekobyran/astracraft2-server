@@ -59,7 +59,7 @@ If connecting other data in a private environment, use only inputs you are autho
 
 Self-hosted servers can disable public registration in login settings. Existing accounts can still log in, while new accounts require a single-use registration invitation code issued by the server operator. Login invitation codes are a separate setting and cannot replace registration codes.
 
-The management API requires content-management permission. Send a POST request to `/admin/registration-invites` to issue a code, use GET to inspect its usage, and send DELETE to `/admin/registration-invites/{id}` to revoke an unused code. Save issued codes privately and do not post them in public repositories or logs. The one-command installer does not automatically expose the management API.
+The management API requires content-management permission. Send a POST request to `/api/admin/registration-invites` to issue a code, use GET to inspect its usage, and send DELETE to `/api/admin/registration-invites/{id}` to revoke an unused code. Save issued codes privately and do not post them in public repositories or logs. The one-command installer does not automatically expose the management API.
 
 The server limits concurrent connections per listening port, applies handshake and write timeouts, limits queued messages, and checks horizontal movement in the character lobby against server time. The network layer batches ready messages in order. These measures do not provide complete anti-cheat protection. Operators must still secure management access and back up data regularly.
 

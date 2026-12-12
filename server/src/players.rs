@@ -534,6 +534,8 @@ pub enum PlayerStoreError {
     InvalidAccountRequest,
     InvalidAccount,
     AccountExists,
+    RegistrationInviteRequired,
+    InvalidRegistrationInvite,
     InvalidCredentials,
     PasswordHash,
     Field(crate::fields::FieldError),
@@ -560,6 +562,8 @@ impl fmt::Display for PlayerStoreError {
             Self::InvalidAccountRequest => f.write_str("malformed account request"),
             Self::InvalidAccount => f.write_str("account email or password is not acceptable"),
             Self::AccountExists => f.write_str("account already registered"),
+            Self::RegistrationInviteRequired => f.write_str("registration invitation required"),
+            Self::InvalidRegistrationInvite => f.write_str("invalid registration invitation"),
             Self::InvalidCredentials => f.write_str("wrong account email or password"),
             Self::PasswordHash => f.write_str("password hash operation failed"),
             Self::Field(_) => f.write_str("account field encoding failed"),
@@ -1008,6 +1012,8 @@ impl PlayerStore {
                  ON party_editors (owner_player_id, updated_at);",
             )
             .map_err(|error| PlayerStoreError::Initialize("store_schema_init", error))?;
+        crate::registration_invites::ensure_schema(&connection)
+            .map_err(|error| PlayerStoreError::Initialize("registration_invites_schema", error))?;
         // Existing stores predate gift stack quantities. Add the column only
         // when absent so opening the same database remains idempotent.
         let has_amount = connection
@@ -2154,13 +2160,37 @@ impl PlayerStore {
         password: &str,
         created_at: u64,
     ) -> Result<Player, PlayerStoreError> {
+        self.register_account_with_invite(email, password, created_at, None)
+    }
+
+    pub(crate) fn register_account_with_invite(
+        &mut self,
+        email: &str,
+        password: &str,
+        created_at: u64,
+        invite: Option<&str>,
+    ) -> Result<Player, PlayerStoreError> {
         let email = email.trim().to_ascii_lowercase();
         let number = qq_number(&email).ok_or(PlayerStoreError::InvalidAccount)?;
         check_password(password)?;
+        // Reject unusable invitations before spending time on password hashing.
+        // The transaction below must still recheck access and single-use status.
+        match invite {
+            Some(code) if crate::registration_invites::available_id(&self.connection, code)?.is_none() => {
+                return Err(PlayerStoreError::InvalidRegistrationInvite);
+            }
+            None if !crate::registration_invites::registration_allowed(&self.connection)? => {
+                return Err(PlayerStoreError::RegistrationInviteRequired);
+            }
+            _ => {}
+        }
         let password_hash = hash_password(password)?;
         let created_at =
             i64::try_from(created_at).map_err(|_| PlayerStoreError::InvalidAccountRequest)?;
-        let transaction = self.connection.transaction()?;
+        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if invite.is_none() && !crate::registration_invites::registration_allowed(&transaction)? {
+            return Err(PlayerStoreError::RegistrationInviteRequired);
+        }
         let exists = transaction
             .query_row(
                 "SELECT 1 FROM player_accounts WHERE email = ?1",
@@ -2171,7 +2201,16 @@ impl PlayerStore {
         if exists.is_some() {
             return Err(PlayerStoreError::AccountExists);
         }
+        let invite_id = if let Some(code) = invite {
+            Some(crate::registration_invites::available_id(&transaction, code)?
+                .ok_or(PlayerStoreError::InvalidRegistrationInvite)?)
+        } else {
+            None
+        };
         let player = insert_account(&transaction, &email, number, &password_hash, created_at)?;
+        if let Some(invite_id) = invite_id {
+            crate::registration_invites::consume(&transaction, invite_id, player.id.get(), created_at)?;
+        }
         transaction.commit()?;
         Ok(player)
     }

@@ -136,14 +136,18 @@ pub struct ReceiveTransport {
 
 impl SendTransport {
     pub fn encrypt_frame(&mut self, sequence: u32, body: &[u8]) -> Result<Vec<u8>, TransportError> {
-        let frame = ClearFrame {
-            sequence,
-            body: body.to_vec(),
-        };
-        let mut encoded = wire::encode_clear_frame(&frame)?;
-        let header_len = encoded.len() - frame.body.len();
-        self.state.apply(&mut encoded[header_len..]);
+        let mut encoded = Vec::with_capacity(body.len() + 6);
+        self.append_encrypted(&mut encoded, sequence, body)?;
         Ok(encoded)
+    }
+
+    pub(crate) fn append_encrypted(
+        &mut self, encoded: &mut Vec<u8>, sequence: u32, body: &[u8],
+    ) -> Result<(), TransportError> {
+        wire::append_frame(encoded, sequence, body)?;
+        let start = encoded.len() - body.len();
+        self.state.apply(&mut encoded[start..]);
+        Ok(())
     }
 }
 

@@ -221,6 +221,8 @@ pub enum IdentityError {
     InvalidAuthInfo,
     InvalidCredential,
     AccountExists,
+    RegistrationInviteRequired,
+    InvalidRegistrationInvite,
     PlayerDisabled,
     InvalidTicket,
     WrongPhase,
@@ -237,6 +239,8 @@ impl fmt::Display for IdentityError {
             Self::InvalidAuthInfo => "expected local authentication JSON",
             Self::InvalidCredential => "invalid local credential",
             Self::AccountExists => "account is already registered",
+            Self::RegistrationInviteRequired => "registration invitation required",
+            Self::InvalidRegistrationInvite => "invalid registration invitation",
             Self::PlayerDisabled => "local player is disabled",
             Self::InvalidTicket => "invalid or consumed ticket",
             Self::WrongPhase => "message is invalid in this connection phase",
@@ -290,6 +294,8 @@ pub struct ConnectionState {
     peer_ip: Option<IpAddr>,
     /// `s_verify_sdk` body held while the panel's invite-code gate is open.
     pending_auth: Option<Vec<u8>>,
+    pending_login_invite: Option<String>,
+    pending_auth_ticket: Option<[u8; 32]>,
     invite_attempts: u8,
     outbox: std::sync::Arc<crate::outbox::Outbox>,
 }
@@ -399,6 +405,8 @@ impl ConnectionState {
             client_ip: None,
             peer_ip: None,
             pending_auth: None,
+            pending_login_invite: None,
+            pending_auth_ticket: None,
             invite_attempts: 0,
             outbox: std::sync::Arc::new(crate::outbox::Outbox::new()),
         }
@@ -962,6 +970,7 @@ enum AuthInfo {
         register: bool,
         email: String,
         password: String,
+        registration_invite: Option<String>,
     },
 }
 
@@ -1003,7 +1012,7 @@ fn local_auth_info(input: &[u8]) -> Result<AuthInfo, IdentityError> {
 fn account_auth_info(
     object: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<AuthInfo, IdentityError> {
-    if object.len() != 3 {
+    if object.len() != 3 && object.len() != 4 {
         return Err(IdentityError::InvalidAuthInfo);
     }
     let register = match object
@@ -1022,10 +1031,20 @@ fn account_auth_info(
         .get("account_password")
         .and_then(serde_json::Value::as_str)
         .ok_or(IdentityError::InvalidAuthInfo)?;
+    let registration_invite = match object.get("registration_invite_code") {
+        Some(value) if register => Some(value.as_str().ok_or(IdentityError::InvalidAuthInfo)?.trim().to_owned())
+            .filter(|value| !value.is_empty()),
+        Some(_) => return Err(IdentityError::InvalidAuthInfo),
+        None => None,
+    };
+    if object.len() == 4 && !object.contains_key("registration_invite_code") {
+        return Err(IdentityError::InvalidAuthInfo);
+    }
     Ok(AuthInfo::Account {
         register,
         email: email.to_owned(),
         password: password.to_owned(),
+        registration_invite,
     })
 }
 
@@ -1035,6 +1054,8 @@ fn auth_error(error: PlayerStoreError) -> IdentityError {
         | PlayerStoreError::InvalidCredentials
         | PlayerStoreError::NotFound => IdentityError::InvalidCredential,
         PlayerStoreError::AccountExists => IdentityError::AccountExists,
+        PlayerStoreError::RegistrationInviteRequired => IdentityError::RegistrationInviteRequired,
+        PlayerStoreError::InvalidRegistrationInvite => IdentityError::InvalidRegistrationInvite,
         PlayerStoreError::PlayerDisabled => IdentityError::PlayerDisabled,
         PlayerStoreError::InvalidAccount | PlayerStoreError::InvalidAccountRequest => {
             IdentityError::InvalidAuthInfo
@@ -5491,12 +5512,34 @@ impl IdentityCore {
             );
             return Ok(vec![auth_error_frame("verification_required")?]);
         }
-        if policy.invite_code_required {
-            connection.pending_auth = Some(auth_info);
-            connection.phase = Phase::AuthAwaitInviteCode;
-            return Ok(vec![response(228, Vec::new())?]);
+        let needs_registration_invite = matches!(local_auth_info(&auth_info)?,
+            AuthInfo::Account { register: true, registration_invite: None, .. }) && !policy.allow_register;
+        if policy.invite_code_required || needs_registration_invite {
+            return self.request_auth_invite(connection, auth_info);
         }
-        self.complete_auth(connection, &auth_info)
+        match self.complete_auth(connection, &auth_info, None) {
+            Err(IdentityError::RegistrationInviteRequired) => {
+                self.request_auth_invite(connection, auth_info)
+            }
+            Err(IdentityError::InvalidRegistrationInvite) => Ok(vec![auth_error_frame("invalid_registration_invite")?]),
+            result => result,
+        }
+    }
+
+    fn request_auth_invite(
+        &self,
+        connection: &mut ConnectionState,
+        auth_info: Vec<u8>,
+    ) -> Result<Vec<ClearFrame>, IdentityError> {
+        // The original client opens the invite panel only after the SDK-success
+        // transition. This unregistered ticket cannot route until auth succeeds.
+        let mut ticket = [0u8; 32];
+        getrandom::fill(&mut ticket).map_err(|_| IdentityError::Random)?;
+        let ticket_field = fields::encode_bytes(&ticket).map_err(|_| IdentityError::Protocol)?;
+        connection.pending_auth = Some(auth_info);
+        connection.pending_auth_ticket = Some(ticket);
+        connection.phase = Phase::AuthAwaitInviteCode;
+        Ok(vec![response(204, ticket_field)?, response(228, Vec::new())?])
     }
 
     /// Resolve the account and issue the Auth ticket. Runs after the optional
@@ -5506,6 +5549,7 @@ impl IdentityCore {
         &mut self,
         connection: &mut ConnectionState,
         auth_info: &[u8],
+        registration_invite: Option<&str>,
     ) -> Result<Vec<ClearFrame>, IdentityError> {
         let player = match local_auth_info(auth_info)? {
             AuthInfo::Local(player, credential) => {
@@ -5518,10 +5562,12 @@ impl IdentityCore {
                 register,
                 email,
                 password,
+                registration_invite: embedded_invite,
             } => {
                 let account = if register {
                     self.store
-                        .register_account(&email, &password, unix_millis()? / 1000)
+                        .register_account_with_invite(&email, &password, unix_millis()? / 1000,
+                            registration_invite.or(embedded_invite.as_deref()))
                 } else {
                     self.store.login_account(&email, &password)
                 };
@@ -5531,13 +5577,18 @@ impl IdentityCore {
         // The Auth socket owns the only trustworthy address at this point.
         // `complete_auth` runs before any client-declared login IP exists.
         self.reject_banned(player, connection.peer_ip)?;
-        let ticket = self.issue_ticket(player, TicketStage::Auth, None)?;
-        let ticket_field = fields::encode_bytes(&ticket).map_err(|_| IdentityError::Protocol)?;
-        let verified = response(204, ticket_field)?;
+        let verified = if let Some(ticket) = connection.pending_auth_ticket.take() {
+            self.tickets.insert(ticket, TicketGrant { player, stage: TicketStage::Auth, client_ip: None });
+            None
+        } else {
+            let ticket = self.issue_ticket(player, TicketStage::Auth, None)?;
+            let ticket_field = fields::encode_bytes(&ticket).map_err(|_| IdentityError::Protocol)?;
+            Some(response(204, ticket_field)?)
+        };
         let done = response(222, Vec::new())?;
         connection.player = Some(player);
         connection.phase = Phase::AuthVerified;
-        Ok(vec![verified, done])
+        Ok(verified.into_iter().chain(std::iter::once(done)).collect())
     }
 
     /// `s_verify_invite_code` (205) after `c_auth_request_invite_code` (228).
@@ -5565,19 +5616,43 @@ impl IdentityCore {
             .pending_auth
             .clone()
             .ok_or(IdentityError::WrongPhase)?;
-        if policy.invite_code_required && !policy.invite_code_ok(&code) {
-            connection.invite_attempts = connection.invite_attempts.saturating_add(1);
-            if connection.invite_attempts >= 8 {
-                return Err(IdentityError::InvalidCredential);
+        let registration_invite_required = matches!(local_auth_info(&pending)?,
+            AuthInfo::Account { register: true, registration_invite: None, .. }) && !policy.allow_register;
+        let login_verified = connection.pending_login_invite.as_deref()
+            .is_some_and(|previous| policy.invite_code_ok(previous));
+        if policy.invite_code_required && !login_verified {
+            if policy.invite_code_ok(&code) {
+                if registration_invite_required {
+                    connection.pending_login_invite = Some(code);
+                    return Ok(vec![invite_code_result_frame(true, "")?, response(228, Vec::new())?]);
+                }
+            } else {
+                connection.invite_attempts = connection.invite_attempts.saturating_add(1);
+                if connection.invite_attempts >= 8 {
+                    return Err(IdentityError::InvalidCredential);
+                }
+                return Ok(vec![invite_code_result_frame(false, "登录邀请码无效")?]);
             }
-            return Ok(vec![invite_code_result_frame(
-                false,
-                "invalid invite code",
-            )?]);
         }
+        let invite = registration_invite_required.then_some(code.as_str());
+        let completed = match self.complete_auth(connection, &pending, invite) {
+            Ok(frames) => frames,
+            Err(IdentityError::InvalidRegistrationInvite) => {
+                connection.invite_attempts = connection.invite_attempts.saturating_add(1);
+                if connection.invite_attempts >= 8 {
+                    return Err(IdentityError::InvalidCredential);
+                }
+                return Ok(vec![invite_code_result_frame(false, "注册邀请码无效或已使用")?]);
+            }
+            Err(IdentityError::RegistrationInviteRequired) => {
+                return Ok(vec![invite_code_result_frame(false, "请输入注册邀请码")?]);
+            }
+            Err(error) => return Err(error),
+        };
         connection.pending_auth = None;
+        connection.pending_login_invite = None;
         let mut output = vec![invite_code_result_frame(true, "")?];
-        output.extend(self.complete_auth(connection, &pending)?);
+        output.extend(completed);
         Ok(output)
     }
 
@@ -16791,6 +16866,7 @@ impl IdentityCore {
                 .get(&room_id)
                 .and_then(|mode| mode.participant_alive(game.player.get() as u64))
                 == Some(false);
+        let social_lobby = self.is_social_lobby(game);
         let trace_native_physics = self.native_physics_qa.is_some_and(|qa| qa.player == game.player);
         let room = self
             .rooms
@@ -16847,6 +16923,9 @@ impl IdentityCore {
                     .chain(snapshot.angular_velocity.iter())
                     .all(|value| value.is_finite())
                 {
+                    return Err(IdentityError::Protocol);
+                }
+                if social_lobby && !member.travel.accept(member.snapshot.pos, snapshot.pos, Instant::now()) {
                     return Err(IdentityError::Protocol);
                 }
                 if trace_native_physics {

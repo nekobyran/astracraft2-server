@@ -854,6 +854,11 @@ fn start_inner(
     spawn_listener(&config, Channel::Login, config.login_port, shared.clone())?;
     spawn_listener(&config, Channel::Game, config.game_port, shared.clone())?;
     spawn_lobby_http(&config, profile_path.is_some())?;
+    if profile_path.is_none() && config.lobby_port != 0 {
+        if let Err(error) = crate::lan_discovery::start(&config) {
+            eprintln!("LAN discovery unavailable: {error}");
+        }
+    }
     // One shared room clock drives infinite-arena rules and their robots.
     spawn_arena_ticker(shared.clone());
 
@@ -1030,6 +1035,8 @@ fn spawn_lobby_http(config: &ServerConfig, embedded: bool) -> Result<(), Runtime
     }
 }
 
+use crate::connection_budget;
+
 fn spawn_listener(
     config: &ServerConfig,
     channel: Channel,
@@ -1038,12 +1045,16 @@ fn spawn_listener(
 ) -> Result<(), RuntimeError> {
     let listener = std::net::TcpListener::bind((config.bind_ip, port))?;
     let log_game_messages = config.log_game_messages;
+    let limits = connection_budget::ListenerBudget::default();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
+                    let Ok(peer) = stream.peer_addr() else { continue };
+                    let Some(lease) = limits.acquire(peer.ip()) else { continue };
                     let shared = shared.clone();
-                    std::thread::spawn(move || {
+                    if let Err(error) = std::thread::Builder::new().spawn(move || {
+                        let _lease = lease;
                         if let Err(error) =
                             serve_connection(stream, channel, shared, log_game_messages)
                         {
@@ -1051,7 +1062,9 @@ fn spawn_listener(
                             // and the error's fixed text (never body/seed/ticket).
                             eprintln!("connection closed: {error}");
                         }
-                    });
+                    }) {
+                        eprintln!("connection worker unavailable: {error}");
+                    }
                 }
                 Err(_) => eprintln!("accept failed"),
             }
@@ -1105,6 +1118,12 @@ fn serve_connection(
         .map_err(|error| context(None, error.into()))?
         .ip();
 
+    use std::time::Duration;
+    stream.set_nodelay(true)
+        .and_then(|_| stream.set_read_timeout(Some(Duration::from_secs(20))))
+        .and_then(|_| stream.set_write_timeout(Some(Duration::from_secs(10))))
+        .map_err(|error| context(None, error.into()))?;
+
     let seed = crate::transport::generate_seed().map_err(|error| context(None, error.into()))?;
     let transport = crate::transport::Transport::new(channel, &seed)
         .map_err(|error| context(None, error.into()))?;
@@ -1132,11 +1151,18 @@ fn serve_connection(
         let result = (|| -> Result<(), RuntimeError> {
             let mut emitters = std::collections::BTreeMap::new();
             let mut next_emitter = 0;
-            while let Some(frame) = writer_outbox.pop() {
-                let encoded = send.encrypt_frame(frame.sequence, &frame.body)?;
+            let mut frames = Vec::with_capacity(32);
+            let mut encoded = Vec::with_capacity(4096);
+            while writer_outbox.batch(&mut frames) {
+                encoded.clear();
+                for frame in &frames {
+                    send.append_encrypted(&mut encoded, frame.sequence, &frame.body)?;
+                }
                 writer_stream.write_all(&encoded)?;
                 if let Some(connection) = trace_connection {
-                    trace_game_send(connection, &frame, &mut emitters, &mut next_emitter);
+                    for frame in &frames {
+                        trace_game_send(connection, frame, &mut emitters, &mut next_emitter);
+                    }
                 }
             }
             Ok(())
@@ -1150,6 +1176,9 @@ fn serve_connection(
         let mut decoder = crate::session::StreamDecoder::new();
         let mut chunk = [0u8; 4096];
         let mut last_pose_trace: Option<std::time::Instant> = None;
+        let mut inbound = connection_budget::Inbound::new(channel == Channel::Game);
+        let mut first_frame = true;
+        let opened = std::time::Instant::now();
         loop {
             let read = stream
                 .read(&mut chunk)
@@ -1160,11 +1189,22 @@ fn serve_connection(
                     .map_err(|error| context(None, error.into()))?;
                 return Ok(());
             }
+            if first_frame && opened.elapsed() > Duration::from_secs(20) {
+                return Err(context(None, std::io::Error::from(std::io::ErrorKind::TimedOut).into()));
+            }
             decoder.push(&chunk[..read]);
             while let Some(mut frame) = decoder
                 .next_frame()
                 .map_err(|error| context(None, error.into()))?
             {
+                if !inbound.accept(frame.body.len()) {
+                    return Err(context(None, std::io::Error::other("inbound budget exceeded").into()));
+                }
+                if first_frame {
+                    first_frame = false;
+                    stream.set_read_timeout(Some(Duration::from_secs(180)))
+                        .map_err(|error| context(None, error.into()))?;
+                }
                 receive.decrypt_frame(&mut frame);
                 let message = crate::wire::decode_message_id(&frame.body);
                 let message_id = message.map(|(id, _)| id);

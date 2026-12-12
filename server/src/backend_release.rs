@@ -25,7 +25,7 @@ mod desktop {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    const DEFAULT_REPOSITORY: &str = "nekobyran/astracraft2-server";
+    const DEFAULT_REPOSITORY: &str = "nekobyran/multiple-universe-server";
     const CACHE_TTL: Duration = Duration::from_secs(300);
 
     struct Cache {

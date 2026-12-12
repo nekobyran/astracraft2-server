@@ -1,24 +1,24 @@
-# Astracraft2 Server
+# Multiple Universe
 
-社区维护的 Rust 游戏服务器。源码公开，**禁止商业使用**。玩家可以自愿赞助独立服主本人，不能以本项目名义收款，也不能换取入服资格或特权。完整条款见 [LICENSE](LICENSE)。
+A community-maintained Rust game server. The source is public, but **commercial use is prohibited**. Players may voluntarily support an independent server operator personally. Such support must not be collected in the project's name or exchanged for access or privileges. See [LICENSE](LICENSE) for the full terms.
 
-## Linux 一键安装
+## One-command Linux installation
 
-适用于 x86_64 Linux，使用普通用户，需要 Bash、curl、tar、gzip、sed、awk 和常用 GNU 工具。不需要 root、Docker、Rust 或 systemd。安装器下载同仓库最新正式发行包，在用户目录解压，启动游戏服务器并检查三个 TCP 端口与大厅健康接口。
+The installer supports x86_64 Linux and runs as an ordinary user. It requires Bash, curl, tar, gzip, sed, awk, and common GNU utilities. Root, Docker, Rust, and systemd are not required. It downloads the latest official release from this repository, extracts it into the user's home directory, starts the game server, and checks three TCP ports and the lobby health endpoint.
 
 ```bash
-curl -fsSL https://github.com/nekobyran/astracraft2-server/releases/latest/download/install.sh -o astracraft-install.sh && bash astracraft-install.sh
+curl -fsSL https://github.com/nekobyran/multiple-universe-server/releases/latest/download/install.sh -o astracraft-install.sh && bash astracraft-install.sh
 ```
 
-首次安装仅本机可访问。默认认证、登录、游戏、大厅端口分别为 31000、31001、31002、31004。用兼容客户端添加服务器时填写主机地址和认证端口。要让局域网好友连接，可在安装时显式指定本机的局域网地址。将下面的地址换成自己的地址。
+On initial installation, the server is accessible only from the local machine. The default authentication, login, game, and lobby ports are 31000, 31001, 31002, and 31004 respectively. When adding the server in a compatible client, enter the host address and authentication port. To let friends on the LAN connect, explicitly specify the host's LAN address during installation. Replace the example address with your own.
 
 ```bash
 bash astracraft-install.sh install --external-address 192.168.1.20
 ```
 
-该选项会在全部 IPv4 接口监听，公布指定地址。仅在可信网络中使用。安装器不改防火墙，不自动启用管理面板，也不创建默认管理员口令。不要将未经加固的服务直接暴露到公网。
+This option listens on all IPv4 interfaces and advertises the specified address. Use it only on trusted networks. The installer does not change the firewall, automatically enable the management panel, or create a default administrator password. Do not expose an unhardened service directly to the public internet.
 
-## 运维
+## Operations
 
 ```bash
 bash astracraft-install.sh status
@@ -30,25 +30,37 @@ bash astracraft-install.sh restart
 bash astracraft-install.sh update
 ```
 
-默认目录为 `~/.local/share/astracraft2-server`。若设置了 XDG_DATA_HOME，改用该目录下的 astracraft2-server。配置在 `app/config.json`，数据库在 `data/players.sqlite`，日志在 `logs/server.log`。停止服务后备份整个安装目录。更新会保留数据库、现有配置和大厅设置，替换应用目录中的其他内置文件。不要把自己的资源存进应用目录。重启机器后用 start 再次启动。
+The default directory is `~/.local/share/astracraft2-server`. If `XDG_DATA_HOME` is set, the installer uses `astracraft2-server` under that directory instead. Configuration is stored in `app/config.json`, the database in `data/players.sqlite`, and logs in `logs/server.log`. Stop the service before backing up the entire installation directory. Updates preserve the database, existing configuration, and lobby settings while replacing other bundled files in the application directory. Do not store your own resources in the application directory. After rebooting the machine, use `start` to start the service again.
 
-可通过 `--dir` 指定独立目录，后续命令沿用同一选项。首次安装时设置 `ASTRACRAFT_BASE_PORT=32000` 可将四个端口改为 32000、32001、32002、32004。离线安装可下载发行页的脚本和压缩包，在同一目录执行以下命令。
+Use `--dir` to select a separate directory, and pass the same option to subsequent commands. Set `ASTRACRAFT_BASE_PORT=32000` during initial installation to change the four ports to 32000, 32001, 32002, and 32004. For offline installation, download the script and archive from the release page, then run the following command in their directory.
 
 ```bash
 bash install.sh --archive ./astracraft2-server-linux-x86_64.tar.gz
 ```
 
-## 公开版范围
+## Public release scope
 
-本仓库只发布服务端，包含本地 SQLite 存储、账号与大厅服务、房间和战斗逻辑，以及独立编写的基础示例配置和练习场。它没有附带原游戏客户端、官方地图、音频、贴图、官方账号或其他服务器的存档。示例采用简化方块几何、运动参数和自制平面场地。不同客户端的地图和可见模块可能与示例不匹配。未附带完整的关卡、赛季、商店、地图或管理前端，不能以服务启动成功推断所有玩法可用。
+This repository distributes only the server. It includes local SQLite storage, account and lobby services, room and combat logic, independently written basic example configuration, and a practice arena. It does not include the original game client, official maps, audio, textures, official accounts, or saved data from other servers. The examples use simplified block geometry, movement parameters, and a custom flat arena. Maps and visible modules in different clients may not match the examples. Complete stages, seasons, shops, maps, and a management frontend are not included. A successful server start does not establish that every game mode works.
 
-## 从源码构建
+## Building from source
 
-使用 Rust 1.97 或兼容工具链。以下命令在仓库根目录执行，默认配置目录可直接用于本机启动。编译产物采用项目内部的二进制名称，发行压缩包将其命名为 server。
+Use Rust 1.97 or a compatible toolchain. Run the following commands from the repository root. The default configuration directory can be used to start the server locally. The build uses the project's internal binary name, while the release archive names it `server`.
 
 ```bash
 cargo build --release --locked --manifest-path server/Cargo.toml
 server/target/release/astracraft-original-server serve server/defaults/config.json
 ```
 
-如需在私有环境接入其他数据，请只使用自己有权使用的输入。部分表格通过 Rust 的 include 宏编译进程序，变更后需重新构建。第三方库的授权和声明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。本项目与游戏原厂无隶属或授权运营关系。
+If connecting other data in a private environment, use only inputs you are authorized to use. Some tables are compiled into the program using Rust's `include` macro and require a rebuild after changes. Third-party licenses and notices are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). This project is not affiliated with or authorized to operate by the original game publisher.
+
+## Registration invitations and multiplayer protections
+
+Self-hosted servers can disable public registration in login settings. Existing accounts can still log in, while new accounts require a single-use registration invitation code issued by the server operator. Login invitation codes are a separate setting and cannot replace registration codes.
+
+The management API requires content-management permission. Send a POST request to `/admin/registration-invites` to issue a code, use GET to inspect its usage, and send DELETE to `/admin/registration-invites/{id}` to revoke an unused code. Save issued codes privately and do not post them in public repositories or logs. The one-command installer does not automatically expose the management API.
+
+The server limits concurrent connections per listening port, applies handshake and write timeouts, limits queued messages, and checks horizontal movement in the character lobby against server time. The network layer batches ready messages in order. These measures do not provide complete anti-cheat protection. Operators must still secure management access and back up data regularly.
+
+## LAN discovery
+
+After running `install --external-address` with a LAN IPv4 address, the server responds to LAN searches over UDP 31004. The room list continues to use TCP. Players select “同网搜服” in the client's server settings, check the address and authentication port, and then save. If multiple servers are found, select “下一个” to see the next one. Broadcast discovery is not enabled for the default loopback address, domain names, or public addresses. Enter the server address manually if the network isolates devices or does not forward broadcasts.

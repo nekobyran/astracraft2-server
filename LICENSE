@@ -1,25 +1,25 @@
-Astracraft2 Server 非商业源码许可协议 1.0
+Multiple Universe Non-Commercial Source License 1.0
 
-版权所有 © 2026 nekobyran 及相应贡献者。
+Copyright © 2026 nekobyran and the respective contributors.
 
-一、授权范围
+1. Scope of permission
 
-本协议只适用于权利人有权授权的本项目自有源码、文档、自制示例数据和相应编译产物。遵守本协议时，您可免费取得、使用、研究、修改、构建和非商业分发本软件，也可免费运行面向他人的非商业服务器。分发原版或修改版时须保留本协议、版权及第三方声明，标明修改，并让接收者知晓相同的非商业限制。
+This License applies only to the project's own source code, documentation, original example data, and corresponding compiled artifacts that the rights holders are entitled to license. Subject to this License, you may obtain, use, study, modify, build, and distribute the Software non-commercially free of charge, and may operate a non-commercial server for others free of charge. When distributing the original or a modified version, you must retain this License, copyright notices, and third-party notices, identify modifications, and inform recipients of the same non-commercial restrictions.
 
-二、禁止商业使用
+2. Prohibition on commercial use
 
-未经相应权利人另行书面授权，禁止利用本软件或其修改版直接或间接谋取商业利益。禁止收费销售、付费下载、收费架设或托管本软件、收费入服、订阅、广告变现、售卖游戏币或道具、付费特权、付费排队优先权及其他变相收费。以赞助、捐款、众筹等名义收取的实质对价也在禁止范围内。
+Without separate written authorization from the relevant rights holders, using the Software or a modified version to obtain commercial benefit directly or indirectly is prohibited. Prohibited activities include selling the Software, paid downloads, charging to set up or host the Software, charging for server access, subscriptions, advertising monetization, selling game currency or items, paid privileges, paid queue priority, and other disguised charges. Payments that are in substance consideration, including those described as sponsorship, donations, or crowdfunding, are also prohibited.
 
-三、玩家自愿赞助服主本人的例外
+3. Exception for voluntary personal support of server operators
 
-玩家可以自愿、无偿地以个人名义赞助独立服务器的服主本人。服主可以接受此类个人赞助，但须明确说明收款人是服主个人，与本项目、项目维护者及游戏权利人无关。不得以本项目或其官方、开发团队、维护者的名义募款或收款，不得暗示项目背书或资金流向本项目。不得要求、诱导或强迫玩家付款，不得使赞助影响游戏内容、进入资格、账号待遇、权限、排名、服务质量或任何其他权益。未赞助的玩家享有同等待遇。
+Players may voluntarily and gratuitously support the individual operator of an independent server in their personal capacity. The operator may accept such personal support, but must clearly state that the recipient is the operator personally and that the support is unrelated to this project, its maintainers, and the game rights holders. Fundraising or collecting payments in the name of this project, its official representatives, development team, or maintainers is prohibited, as is implying project endorsement or that funds go to the project. Operators must not require, induce, or compel players to pay, and support must not affect game content, access eligibility, account treatment, permissions, rankings, service quality, or any other benefit. Players who do not contribute must receive equal treatment.
 
-四、第三方权利
+4. Third-party rights
 
-依赖库和其他第三方组件适用各自许可。本协议不授予原游戏、客户端、商标、图像、声音、地图或第三方数据的权利。使用者应自行取得所需授权，不得冒充官方。
+Dependencies and other third-party components are subject to their respective licenses. This License grants no rights to the original game, client, trademarks, images, sounds, maps, or third-party data. Users must obtain any required authorization and must not impersonate an official representative.
 
-五、终止和免责
+5. Termination and disclaimer
 
-违反条款时，本协议授予的权利即终止。除适用法律另有要求外，本软件按现状提供，不附带任何明示或默示保证。权利人及贡献者不对使用或无法使用本软件造成的损失承担责任。
+The rights granted by this License terminate upon a violation of its terms. Except as required by applicable law, the Software is provided as is, without any express or implied warranty. The rights holders and contributors are not liable for losses arising from use of or inability to use the Software.
 
-本协议允许公开查看源码，但禁止商用，不属于 OSI 定义的开源许可证。
+This License permits public access to the source but prohibits commercial use. It is not an open-source license as defined by the Open Source Initiative.

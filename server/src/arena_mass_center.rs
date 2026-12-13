@@ -88,4 +88,70 @@ pub(super) fn centers(
     }))
 }
 
-
+/// Diagonal moments of rotated occupied boxes about the vehicle mass center.
+pub(super) fn inertia(
+    catalog: &CombatCatalog,
+    garage_mode: u32,
+    plan: &BlueprintData,
+    center: [f32; 3],
+) -> Result<[f32; 3], String> {
+    let mut tensor = [0.0_f64; 3];
+    for block in &plan.plan {
+        let mass = catalog
+            .block_mass(garage_mode, block.block_type)
+            .ok_or_else(|| format!("missing mass for block {}", block.block_type))?;
+        let index = data::BARYCENTERS
+            .binary_search_by_key(&block.block_type, |row| row.0)
+            .map_err(|_| format!("missing barycenter for block {}", block.block_type))?;
+        let position: [i16; 3] = block
+            .position
+            .as_slice()
+            .try_into()
+            .map_err(|_| format!("invalid position for block {}", block.block_type))?;
+        let offset = crate::arena_bot_runtime::rotate_ortho_position(
+            block.rotation,
+            data::BARYCENTERS[index].1,
+        )
+        .ok_or_else(|| format!("invalid rotation for block {}", block.block_type))?;
+        let local: [f64; 3] = std::array::from_fn(|axis| {
+            f64::from(position[axis]) * 10.0 + f64::from(offset[axis]) - f64::from(center[axis])
+        });
+        let range_index = occupied::OCCUPIED_RANGES
+            .binary_search_by_key(&block.block_type, |row| row.0)
+            .map_err(|_| format!("missing occupied range for block {}", block.block_type))?;
+        let range = occupied::OCCUPIED_RANGES[range_index].1;
+        let mut low = [0.0_f64; 3];
+        let mut high = [0.0_f64; 3];
+        for axis in 0..3 {
+            low[axis] = f64::from(range[axis][0]);
+            high[axis] = f64::from(range[axis][1]);
+        }
+        let rotate = |point: [f64; 3]| {
+            crate::arena_bot_runtime::rotate_ortho_position(
+                block.rotation,
+                point.map(|value| value as f32),
+            )
+            .map(|rotated| rotated.map(f64::from))
+            .expect("block rotation was already checked")
+        };
+        let a = rotate(low);
+        let b = rotate(high);
+        // One occupied cell is ten scene units, so the box spans the rotated
+        // corner pair plus one cell.
+        let extent: [f64; 3] =
+            std::array::from_fn(|axis| ((a[axis] - b[axis]).abs() + 1.0) * 10.0);
+        let mass = f64::from(mass);
+        let own = [
+            mass * (extent[1] * extent[1] + extent[2] * extent[2]) / 12.0,
+            mass * (extent[0] * extent[0] + extent[2] * extent[2]) / 12.0,
+            mass * (extent[0] * extent[0] + extent[1] * extent[1]) / 12.0,
+        ];
+        tensor[0] += mass * (local[1] * local[1] + local[2] * local[2]) + own[0];
+        tensor[1] += mass * (local[0] * local[0] + local[2] * local[2]) + own[1];
+        tensor[2] += mass * (local[0] * local[0] + local[1] * local[1]) + own[2];
+    }
+    if !tensor.iter().all(|value| value.is_finite() && *value > 0.0) {
+        return Err("blueprint has no positive inertia".to_owned());
+    }
+    Ok(tensor.map(|value| value as f32))
+}

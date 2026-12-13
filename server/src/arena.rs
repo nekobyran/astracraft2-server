@@ -1142,7 +1142,8 @@ impl ArenaRoom {
         let member = self.members.get(&ticket)?;
         let mass = crate::arena_messages::plan_mass(catalog, &member.plan);
         let drop_geometry = detached_hashes.as_deref().map(|hashes| {
-            (hashes, crate::arena_messages::broken_plan_center(catalog, &member.plan))
+            let mode = crate::blueprints::garage_mode(member.plan.id);
+            (hashes, crate::arena_messages::plan_geometry(catalog, mode, &member.plan, mass))
         });
         let drop_fx = broken_guid
             .and_then(|block_guid| {
@@ -1709,7 +1710,7 @@ impl HitOutcome {
         break_core: bool,
         feedback: Option<(u64, [f32; 3])>,
         drop_fx: Vec<Vec<u8>>,
-        drop_geometry: Option<(&[u32], [f32; 3])>,
+        drop_geometry: Option<(&[u32], crate::arena_messages::PlanGeometry)>,
     ) -> Self {
         let destroyed = hit.is_destroyed();
         let core_broken = destroyed && combat::is_core(block_type) && !break_core;
@@ -1722,12 +1723,12 @@ impl HitOutcome {
             // Game1022 emits the drop event while the tank owns the instances;
             // isolated_block removes each listed block. Game1021 follows for
             // the hit block, with the same post-break physics.
-            if let Some((hashes, center)) = drop_geometry {
-                match crate::arena_messages::block_drop_with_center(target, hashes, action_type, 0, mass, center) {
+            if let Some((hashes, geometry)) = drop_geometry {
+                match crate::arena_messages::block_drop_with_geometry(target, hashes, action_type, 0, mass, geometry) {
                     Ok(drop) => broadcast.push(drop),
                     Err(error) => eprintln!("Game1022 encoding failed: {error:?}"),
                 }
-                broadcast.push(crate::arena_messages::block_destroy_with_center(target, hit.block_hash, mass, center));
+                broadcast.push(crate::arena_messages::block_destroy_with_geometry(target, hit.block_hash, mass, geometry));
             } else {
                 match crate::arena_messages::block_drop(target, hit.block_hash, action_type, 0, mass) {
                     Ok(drop) => broadcast.push(drop),

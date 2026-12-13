@@ -19,7 +19,7 @@ use crate::wire;
 #[path = "arena_mass_center.rs"]
 mod mass_center;
 
-/// Game1000 mass floor and the existing vertical-center/inertia approximation.
+/// Defaults for a bare core or a body without known geometry.
 /// A zero mass makes the client skip the tank physics reset.
 pub(crate) const ARENA_TANK_MASS: f32 = 1.0;
 pub(crate) const ARENA_TANK_MASS_CENTER: [f32; 3] = [0.0, -3.0, 0.0];
@@ -647,32 +647,52 @@ pub fn update_tank_plan(
     } else {
         ARENA_TANK_MASS
     };
-    let mut center = ARENA_TANK_MASS_CENTER;
+    let body = plan_geometry(catalog, garage_mode, plan, mass);
+    crate::trial_messages::encode_update_tank(guid, source, plan, mass, body.center, body.inertia)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PlanGeometry {
+    center: [f32; 3],
+    inertia: [f32; 3],
+}
+
+impl PlanGeometry {
+    fn fallback(mass: f32) -> Self {
+        Self {
+            center: ARENA_TANK_MASS_CENTER,
+            inertia: ARENA_TANK_INERTIA.map(|value| value * mass),
+        }
+    }
+}
+
+pub(crate) fn plan_geometry(
+    catalog: &crate::arena::combat::CombatCatalog,
+    garage_mode: u32,
+    plan: &crate::trial_messages::BlueprintData,
+    mass: f32,
+) -> PlanGeometry {
+    let mut body = PlanGeometry::fallback(mass);
     match mass_center::centers(catalog, garage_mode, plan) {
-        Ok(Some(mass_center)) => {
-            let [x, z] = mass_center.horizontal;
-            center[0] = x;
-            center[2] = z;
-            match mass_center.vertical {
-                Ok(y) => center[1] = y,
-                Err(error) => eprintln!("Game1000 vertical mass center unavailable: {error}"),
+        Ok(Some(value)) => {
+            body.center[0] = value.horizontal[0];
+            body.center[2] = value.horizontal[1];
+            match value.vertical {
+                Ok(y) => body.center[1] = y,
+                Err(error) => eprintln!("vehicle vertical mass center unavailable: {error}"),
+            }
+            // Single-core captures retain [400, 200, 400], not a cell's moments.
+            if !matches!(plan.plan.as_slice(), [only] if crate::arena::combat::is_core(only.block_type)) {
+                match mass_center::inertia(catalog, garage_mode, plan, body.center) {
+                    Ok(computed) => body.inertia = computed,
+                    Err(error) => eprintln!("vehicle inertia unavailable: {error}"),
+                }
             }
         }
         Ok(None) => {}
-        Err(error) => eprintln!("Game1000 mass center unavailable: {error}"),
+        Err(error) => eprintln!("vehicle mass center unavailable: {error}"),
     }
-    crate::trial_messages::encode_update_tank(
-        guid,
-        source,
-        plan,
-        mass,
-        center,
-        [
-            ARENA_TANK_INERTIA[0] * mass,
-            ARENA_TANK_INERTIA[1] * mass,
-            ARENA_TANK_INERTIA[2] * mass,
-        ],
-    )
+    body
 }
 
 /// Blueprint mass used for Game1000. Falls back to the recovered reference
@@ -685,27 +705,6 @@ pub fn plan_mass(
         Ok(mass) if mass.is_finite() && mass >= ARENA_TANK_MASS => mass,
         _ => ARENA_TANK_REFERENCE_MASS,
     }
-}
-
-/// Reuse the Game1000 center calculation on the player's surviving plan.
-pub(crate) fn broken_plan_center(
-    catalog: &crate::arena::combat::CombatCatalog,
-    plan: &crate::trial_messages::BlueprintData,
-) -> [f32; 3] {
-    let mut center = ARENA_TANK_MASS_CENTER;
-    match mass_center::centers(catalog, crate::blueprints::garage_mode(plan.id), plan) {
-        Ok(Some(value)) => {
-            center[0] = value.horizontal[0];
-            center[2] = value.horizontal[1];
-            match value.vertical {
-                Ok(y) => center[1] = y,
-                Err(error) => eprintln!("post-break vertical mass center unavailable: {error}"),
-            }
-        }
-        Ok(None) => {},
-        Err(error) => eprintln!("post-break mass center unavailable: {error}"),
-    }
-    center
 }
 
 /// Game1033 `c_cleanup_self`: the scene module's dismantle acknowledgement.
@@ -1139,25 +1138,23 @@ pub fn hero_damage(attacker: u64, source_type: u16, attacker_pos: [f32; 3]) -> V
     out
 }
 
-/// Uses the same private-server mass approximation as the existing Game1000 path.
+/// Fallback for callers without a surviving blueprint.
 pub fn block_destroy(tank: u64, block: u32, mass: f32) -> Vec<u8> {
-    block_destroy_with_center(tank, block, mass, ARENA_TANK_MASS_CENTER)
+    block_destroy_with_geometry(tank, block, mass, PlanGeometry::fallback(mass))
 }
 
-pub(crate) fn block_destroy_with_center(
+pub(crate) fn block_destroy_with_geometry(
     tank: u64,
     block: u32,
     mass: f32,
-    center: [f32; 3],
+    body: PlanGeometry,
 ) -> Vec<u8> {
     let mut out = message_id(1021);
     out.extend(fields::encode_u64(tank));
     out.extend(fields::encode_u32(block));
     out.extend(fields::encode_f32(mass));
-    out.extend(fields::encode_vector3(center));
-    out.extend(fields::encode_vector3(
-        ARENA_TANK_INERTIA.map(|value| value * mass),
-    ));
+    out.extend(fields::encode_vector3(body.center));
+    out.extend(fields::encode_vector3(body.inertia));
     out
 }
 
@@ -1173,16 +1170,16 @@ pub fn block_drop(
     hit_core: u8,
     mass: f32,
 ) -> Result<Vec<u8>, FieldError> {
-    block_drop_with_center(tank, &[block], action_type, hit_core, mass, ARENA_TANK_MASS_CENTER)
+    block_drop_with_geometry(tank, &[block], action_type, hit_core, mass, PlanGeometry::fallback(mass))
 }
 
-pub(crate) fn block_drop_with_center(
+pub(crate) fn block_drop_with_geometry(
     tank: u64,
     blocks: &[u32],
     action_type: &[u8],
     hit_core: u8,
     mass: f32,
-    center: [f32; 3],
+    body: PlanGeometry,
 ) -> Result<Vec<u8>, FieldError> {
     let mut out = message_id(1022);
     out.extend(fields::encode_u64(tank));
@@ -1193,10 +1190,8 @@ pub(crate) fn block_drop_with_center(
     out.extend(fields::encode_string(action_type)?);
     out.push(hit_core);
     out.extend(fields::encode_f32(mass));
-    out.extend(fields::encode_vector3(center));
-    out.extend(fields::encode_vector3(
-        ARENA_TANK_INERTIA.map(|value| value * mass),
-    ));
+    out.extend(fields::encode_vector3(body.center));
+    out.extend(fields::encode_vector3(body.inertia));
     Ok(out)
 }
 

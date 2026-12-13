@@ -13097,6 +13097,11 @@ impl IdentityCore {
             .rooms
             .get_mut(room_id)
             .ok_or(IdentityError::WrongPhase)?;
+        let mut plan = plan;
+        if room.match_type() == 400 && room.map_scene_id() == 203 {
+            let layout = crate::trial_messages::StaticBlueprintData::from_blueprint(&plan);
+            plan.skill_plan = self.config.combat.with_default_skill_plan(&layout).skill_plan;
+        }
         let member = room
             .members
             .get_mut(&ticket)
@@ -19300,6 +19305,7 @@ impl IdentityCore {
                 .rooms
                 .get_mut(room_id)
                 .ok_or(IdentityError::WrongPhase)?;
+            let training = room.match_type() == 400 && room.map_scene_id() == 203;
             let member = room
                 .members
                 .get_mut(&game.ticket)
@@ -19308,6 +19314,9 @@ impl IdentityCore {
                 return Err(IdentityError::WrongPhase);
             }
             // Game3000 applies an edited body: the tank exists again for sync.
+            if training && !member.dismantled {
+                crate::arena::match_refit_blocks(&member.plan, &mut plan);
+            }
             member.dismantled = false;
             let mut reused = std::collections::BTreeSet::new();
             for block in &mut plan.plan {

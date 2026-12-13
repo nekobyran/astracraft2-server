@@ -338,6 +338,31 @@ fn walking_leg_lift(plan: &BlueprintData) -> Option<f32> {
     Some((5.0 - f32::from(*y1)) * 10.0)
 }
 
+/// A garage download can strip the scene IDs. Restore them only for blocks
+/// still occupying the same grid position with the same orientation.
+pub(crate) fn match_refit_blocks(current: &BlueprintData, next: &mut BlueprintData) {
+    let original: BTreeMap<_, _> = current.plan.iter()
+        .map(|b| ((b.block_type, b.rotation, b.position.as_slice()), b.id))
+        .collect();
+    let live: BTreeSet<_> = current.plan.iter().map(|b| (b.id, b.block_type)).collect();
+    let mut reserved: BTreeSet<_> = next.plan.iter()
+        .filter(|b| live.contains(&(b.id, b.block_type)))
+        .map(|b| b.id)
+        .collect();
+    for block in &mut next.plan {
+        // Explicit scene IDs follow their blocks when a player moves them.
+        if live.contains(&(block.id, block.block_type)) {
+            continue;
+        }
+        let key = (block.block_type, block.rotation, block.position.as_slice());
+        if let Some(&id) = original.get(&key)
+            && reserved.insert(id)
+        {
+            block.id = id;
+        }
+    }
+}
+
 impl ArenaRoom {
     /// Opens the native `revive_buff` window of one tank (human or robot).
     /// Match rows 700-704 name `revive_buff: 1010`; the server keeps the
